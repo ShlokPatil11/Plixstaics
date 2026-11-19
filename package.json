@@ -1,0 +1,11 @@
+{
+  "name": "plix-creative-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env scripts/dev.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/api.test.mjs",
+    "validate": "node scripts/validate-artifact.mjs"
+  }
+}

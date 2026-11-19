@@ -1,0 +1,10 @@
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+const root = new URL('../', import.meta.url);
+const read = path => readFile(new URL(path, root), 'utf8');
+const [api, template, css, client] = await Promise.all(['worker/api.js', 'web/index.html', 'web/style.css', 'web/app.js'].map(read));
+const html = template.replace('/* STYLES */', css).replace('/* CLIENT */', client);
+await mkdir(new URL('dist/server/', root), { recursive: true });
+await mkdir(new URL('dist/.openai/', root), { recursive: true });
+await writeFile(new URL('dist/server/index.js', root), api + '\nexport default createWorker(' + JSON.stringify(html) + ');\n');
+await writeFile(new URL('dist/.openai/hosting.json', root), await read('.openai/hosting.json'));
+console.log('Built self-contained studio Worker.');
