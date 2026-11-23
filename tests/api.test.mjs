@@ -113,6 +113,49 @@ test('analysis keeps usable taglines and references when supporting text is too 
   assert.doesNotThrow(() => validateBrief({ ...brief, product: result.product, background: result.background, taglines: result.taglines }));
   assert.throws(() => validateAnalysisResult({ ...analysis, product: ' ' }, 1), /Could not identify the product/);
 });
+test('ending frames are separate inputs and only valid promotion crops reserve poster space', async context => {
+  const endImage = 'data:image/jpeg;base64,CCCC';
+  const promotion = { text: 'BLACK FRIDAY SALE', endFrameIndex: 0, x: 0.2, y: 0.1, width: 0.6, height: 0.3 };
+  const input = { frames: [{ image, time: 1 }], endFrames: [{ image: endImage, time: 9.8 }], transcript: '' };
+  assert.throws(() => validateAnalysisInput({ ...input, endFrames: Array(6).fill(input.endFrames[0]) }));
+  const req = () => new Request('https://studio.test/api/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) });
+  let promotions = [promotion, { ...promotion, endFrameIndex: 1 }, { ...promotion, width: 1 }];
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    const content = payload.input.find(item => item.role === 'user').content;
+    assert.match(payload.instructions, /A normal brand or product name/);
+    assert.match(content[3].text, /END FRAME 0 at 9\.80 seconds/);
+    assert.equal(content[4].image_url, endImage);
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ ...analysis, promotions }) }] }] });
+  });
+  const env = { OPENAI_API_KEY: 'test' };
+  const response = await worker.fetch(req(), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).promotions, [promotion]);
+  promotions = [];
+  assert.deepEqual((await (await worker.fetch(req(), env)).json()).promotions, []);
+  const prompt = buildPrompt(validateBrief({ ...brief, hasPromotion: true, promotionSide: 'right', promotionStyle: 'Electric blue grid and neon pink lighting' }));
+  assert.match(prompt, /PROMOTION PLACEMENT.*upper right.*Do not render the offer/);
+  assert.match(prompt, /CAMPAIGN BACKGROUND.*Electric blue grid and neon pink lighting/);
+  assert.doesNotMatch(prompt, /EXACT HEADLINE|Feel good every day/);
+  assert.doesNotMatch(buildPrompt(validateBrief(brief)), /PROMOTION PLACEMENT/);
+  const offer = { ...promotion, text: 'BUY2 GET2 FREE' };
+  promotions = [{ ...promotion, text: 'FREE', y: 0.5 }, { ...promotion, text: 'BIG SAVINGS ON WELLNESS & CARE', y: 0.5 }, offer];
+  assert.deepEqual((await (await worker.fetch(req(), env)).json()).promotions, [offer]);
+});
+test('checks a promotion cutout and returns a tight box for unwanted duplicate copy', async context => {
+  const checks = [{ reselect: false, erase: [{ x: 0.1, y: 0.6, width: 0.5, height: 0.3 }] }];
+  context.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.match(payload.instructions, /preserve the original BLACK FRIDAY and BUY2 GET2 FREE row/i);
+    assert.equal(payload.input[0].content[1].image_url, image);
+    return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ checks }) }] }] });
+  });
+  const request = new Request('https://studio.test/api/promotion/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cutouts: [{ text: 'BLACK FRIDAY BUY2 GET2 FREE', image }] }) });
+  const response = await worker.fetch(request, { OPENAI_API_KEY: 'test' });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).checks, checks);
+});
 test('stops automatic generation when there is no clear product/model pair', async context => {
   context.mock.method(globalThis, 'fetch', async () => Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ ...analysis, canGenerate: false, reason: 'No person is visible in this video.' }) }] }] }));
   const req = new Request('https://studio.test/api/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ frames: [{ image, time: 1 }], transcript: '' }) });

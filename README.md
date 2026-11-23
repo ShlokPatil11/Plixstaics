@@ -2,6 +2,8 @@
 
 Upload one trending video. The app automatically reads the visuals and spoken message, identifies the main product and visible person, selects reference frames, writes five distinct taglines, chooses a packaging-inspired background, and generates five static ad posters. No product or tagline entry is required.
 
+The app checks the last few seconds for sale artwork such as **Black Friday Sale** or **Buy 2 Get 2**. It isolates the original lettering on a transparent background and uses it as the headline on each poster. The new background takes its palette and mood from the end card. If automatic isolation fails, select another ending frame or draw around the lettering to try the cutout again without repeating video analysis. An ending with just the product or brand name uses the regular layout.
+
 Optionally add creative instructions and attach up to five images before uploading the video. The AI identifies how to use each attachment, such as theme, layout, product detail or a standalone logo. Mention a filename in the notes to clarify which image to use. The video still supplies the model and product set. JPG, PNG and WebP files up to 15 MB each are resized before submission, with transparency preserved. Use a transparent PNG for a logo. An explicitly quoted tagline goes into the brief for all five posters. Otherwise, AI writes five headlines.
 
 You can add or remove individual images and edit the notes after a batch. Click **Create 5 posters** and confirm replacement to analyze the updated brief and start a new paid batch using the existing video transcript.

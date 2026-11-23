@@ -4,6 +4,7 @@
   const logoSource = '__PLIX_LOGO__';
   const logoCrop = [219, 164, 199, 64]; // Visible alpha bounds of the supplied PNG; keep its pixels unchanged.
   const logoCorners = ['bottom-left', 'top-right', 'top-left', 'bottom-right', 'bottom-left'];
+  const promotionSides = ['left', 'right', 'left', 'right', 'left'];
   let logoPromise;
   function getBrandLogo() {
     if (!logoPromise) { const logo = new Image(); logo.src = logoSource; logoPromise = logo.decode().then(() => logo); }
@@ -11,7 +12,7 @@
   }
   const maxCreativeReferences = 5;
   let referenceVersion = 0;
-  const state = { frames: [], selected: new Set(), packshot: null, creativeReferences: [], videoUrl: null, videoFile: null, analysis: null, analysisInputKey: null, transcript: null, audioNote: '', faces: [], faceLock: null, pickedFaceId: null, awaitingFaceSelection: false, results: Array(5).fill(null), errors: Array(5).fill(null), configured: false, busy: false, extracting: false, loadingPackshot: false, loadingReferences: false, brief: null };
+  const state = { frames: [], endFrames: [], promotionArtwork: [], selected: new Set(), packshot: null, creativeReferences: [], videoUrl: null, videoFile: null, analysis: null, analysisInputKey: null, transcript: null, audioNote: '', faces: [], faceLock: null, pickedFaceId: null, awaitingFaceSelection: false, results: Array(5).fill(null), errors: Array(5).fill(null), configured: false, busy: false, extracting: false, loadingPackshot: false, loadingReferences: false, brief: null };
   const inputs = () => document.querySelectorAll('#brief input, #brief textarea, #brief select, .frame, .face-option, #confirm-face, #capture, #remove-packshot, .remove-reference');
   function message(text, error = false) { $('#message').textContent = text; $('#message').className = error ? 'message error' : 'message'; }
   function lock() { const busy = state.busy || state.extracting || state.loadingPackshot || state.loadingReferences; inputs().forEach(el => { el.disabled = busy; }); $('#creative-references').disabled = busy || state.creativeReferences.length >= maxCreativeReferences; $('#generate').disabled = busy || !state.configured || state.awaitingFaceSelection; $('#confirm-face').disabled = busy || !state.pickedFaceId || state.pickedFaceId === state.faceLock?.id; }
@@ -34,11 +35,14 @@
     });
     $('#frame-count').textContent = state.selected.size + ' / 3 selected'; lock();
   }
-  function snapshot(video, maxEdge = 1200, quality = 0.86) {
+  function snapshotCanvas(video, maxEdge) {
     const canvas = document.createElement('canvas'); const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
     canvas.width = Math.round(video.videoWidth * scale); canvas.height = Math.round(video.videoHeight * scale);
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', quality);
+    return canvas;
+  }
+  function snapshot(video, maxEdge = 1200, quality = 0.86) {
+    return snapshotCanvas(video, maxEdge).toDataURL('image/jpeg', quality);
   }
   function videoEvent(video, name, start) {
     return new Promise((resolve, reject) => {
@@ -57,7 +61,7 @@
     state.videoFile = file; state.analysis = null; state.audioNote = ''; $('#analysis-summary').hidden = true;
     state.analysisInputKey = null; state.transcript = null; renderCreativeReferences();
     state.faces = []; state.faceLock = null; state.pickedFaceId = null; state.awaitingFaceSelection = false; $('#face-picker').hidden = true;
-    state.subjectReferences = null;
+    state.subjectReferences = null; state.endFrames = []; state.promotionArtwork = []; state.promotionRecovery = null;
     state.errors.fill(null); renderCards(); $('#progress').hidden = true;
     $('#product').value = ''; $('#tagline').value = ''; $('#background').value = '';
     state.packshot = null; $('#packshot').value = ''; $('#packshot-info').hidden = true;
@@ -71,11 +75,20 @@
         if (Math.abs(video.currentTime - time) > 0.0001) await videoEvent(video, 'seeked', () => { video.currentTime = time; });
         state.frames.push({ image: snapshot(video), analysisImage: snapshot(video, 768, 0.72), time });
       }
+      const endingWindow = Math.min(3, video.duration * 0.35);
+      for (const fraction of [1, 0.65, 0.35, 0.14, 0.01]) {
+        const time = video.duration - endingWindow * fraction;
+        if (Math.abs(video.currentTime - time) > 0.0001) await videoEvent(video, 'seeked', () => { video.currentTime = time; });
+        const preview = snapshot(video, 900, 0.8);
+        const image = preview.length <= 450000 ? preview : snapshot(video, 540, 0.68);
+        state.endFrames.push({ time, image, source: snapshotCanvas(video, 1440) });
+      }
+      video.currentTime = 0;
       state.selected.add(0); drawFrames();
       $('#video-name').textContent = file.name; $('#video-size').textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB · ' + Math.round(video.duration) + ' sec';
       $('#reference-section').hidden = false; $('#upload-hint').textContent = 'Video ready. Choose another to replace it.';
       message(state.configured ? 'Video ready. Starting automatic analysis…' : 'Video ready. Connect OpenAI once to analyze and create all five posters automatically.');
-    } catch (error) { state.frames = []; state.selected.clear(); drawFrames(); message(error.message, true); }
+    } catch (error) { state.frames = []; state.endFrames = []; state.selected.clear(); drawFrames(); message(error.message, true); }
     finally { state.extracting = false; video.controls = true; $('#video-file').value = ''; lock(); }
     if (state.frames.length && state.configured) await autoCreate();
   }
@@ -176,7 +189,123 @@
     const selectedUnchanged = state.referenceSelection === JSON.stringify([...state.selected]);
     const fallbackFrames = [...state.selected].map(i => state.frames[i].image);
     const refs = selectedUnchanged && state.subjectReferences ? state.subjectReferences : state.faceLock ? { frames: [state.faceLock.image, ...fallbackFrames.slice(0, 3)], referenceRoles: ['person', ...fallbackFrames.slice(0, 3).map(() => 'scene')] } : { frames: fallbackFrames, referenceRoles: fallbackFrames.map(() => 'scene') };
-    return { product: $('#product').value.trim(), taglines, background: $('#background').value.trim(), format: $('#format').value, quality: $('#quality').value, ...refs, packshot: state.packshot, ...creativeInput(), referenceUses: state.analysis?.referenceUses || [], faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description } : null };
+    return { product: $('#product').value.trim(), taglines, background: $('#background').value.trim(), format: $('#format').value, quality: $('#quality').value, ...refs, packshot: state.packshot, ...creativeInput(), referenceUses: state.analysis?.referenceUses || [], promotionArtwork: state.promotionArtwork, promotionStyle: state.analysis?.promotionStyle || '', faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description } : null };
+  }
+  function cropPromotion(promotion, manual = false) {
+    const { source } = state.endFrames[promotion.endFrameIndex];
+    const crop = document.createElement('canvas');
+    const padding = manual ? [[0, 0], [0.015, 0.009]] : [[0.025, 0.012], [0.07, 0.024], [0.1, 0.04], [0.012, 0.005]];
+    const ctx = crop.getContext('2d', { willReadFrequently: true });
+    for (const [padX, padY] of padding) {
+      const x = Math.max(0, Math.floor((promotion.x - padX) * source.width));
+      const y = Math.max(0, Math.floor((promotion.y - padY) * source.height));
+      const right = Math.min(source.width, Math.ceil((promotion.x + promotion.width + padX) * source.width));
+      const bottom = Math.min(source.height, Math.ceil((promotion.y + promotion.height + padY) * source.height));
+      crop.width = right - x; crop.height = bottom - y;
+      ctx.drawImage(source, x, y, crop.width, crop.height, 0, 0, crop.width, crop.height);
+      const pixels = ctx.getImageData(0, 0, crop.width, crop.height);
+      const bounds = isolatePromotionLettering(pixels);
+      if (!bounds || bounds.width < promotion.width * source.width * 0.42 || bounds.height < promotion.height * source.height * 0.38) continue;
+      crop.width = bounds.width; crop.height = bounds.height;
+      ctx.putImageData(pixels, -bounds.left, -bounds.top);
+      return crop;
+    }
+    return null;
+  }
+  const picker = $('#promotion-picker');
+  const pickerCanvas = $('#promotion-frame');
+  let selectedFrame = 0, selectedRegion = null, dragStart = null;
+  function drawPromotionFrame() {
+    const { source } = state.endFrames[selectedFrame];
+    const scale = Math.min(1, 470 / Math.max(source.width, source.height));
+    pickerCanvas.width = Math.round(source.width * scale);
+    pickerCanvas.height = Math.round(source.height * scale);
+    const ctx = pickerCanvas.getContext('2d');
+    ctx.drawImage(source, 0, 0, pickerCanvas.width, pickerCanvas.height);
+    if (!selectedRegion) return;
+    const { x, y, width, height } = selectedRegion;
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.strokeRect(x * pickerCanvas.width, y * pickerCanvas.height, width * pickerCanvas.width, height * pickerCanvas.height);
+  }
+  function openPromotionPicker(promotion) {
+    const options = state.endFrames.map(({ time }, index) => {
+      const option = document.createElement('option'); option.value = index;
+      option.textContent = time.toFixed(2) + ' s'; return option;
+    });
+    const frameSelect = $('#promotion-frame-select');
+    frameSelect.replaceChildren(...options); frameSelect.value = promotion.endFrameIndex;
+    selectedFrame = promotion.endFrameIndex; selectedRegion = null; dragStart = null;
+    $('#promotion-picker-title').textContent = 'Select “' + promotion.text + '”';
+    $('#promotion-picker-message').textContent = '';
+    $('#apply-promotion-crop').disabled = true;
+    drawPromotionFrame(); if (!picker.open) picker.showModal();
+  }
+  $('#promotion-frame-select').onchange = event => {
+    selectedFrame = Number(event.target.value); selectedRegion = null; dragStart = null;
+    $('#apply-promotion-crop').disabled = true; drawPromotionFrame();
+  };
+  function pickerPoint(event) {
+    const bounds = pickerCanvas.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)), y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) };
+  }
+  pickerCanvas.onpointerdown = event => {
+    pickerCanvas.setPointerCapture(event.pointerId);
+    dragStart = pickerPoint(event); selectedRegion = null;
+    $('#apply-promotion-crop').disabled = true; drawPromotionFrame();
+  };
+  pickerCanvas.onpointermove = event => {
+    if (!dragStart) return;
+    const point = pickerPoint(event);
+    selectedRegion = { x: Math.min(dragStart.x, point.x), y: Math.min(dragStart.y, point.y), width: Math.abs(dragStart.x - point.x), height: Math.abs(dragStart.y - point.y) };
+    drawPromotionFrame();
+  };
+  pickerCanvas.onpointerup = pickerCanvas.onpointercancel = () => {
+    dragStart = null;
+    $('#apply-promotion-crop').disabled = !selectedRegion || selectedRegion.width < 0.02 || selectedRegion.height < 0.02;
+  };
+  $('#apply-promotion-crop').onclick = async () => {
+    const recovery = state.promotionRecovery;
+    if (!recovery || !selectedRegion) return;
+    const promotion = recovery.analysis.promotions[recovery.index];
+    const artwork = cropPromotion({ ...selectedRegion, endFrameIndex: selectedFrame }, true);
+    if (!artwork) {
+      $('#promotion-picker-message').textContent = 'Couldn’t isolate that selection. Include all the lettering and a little space on every side, or try another frame.';
+      return;
+    }
+    recovery.artwork[recovery.index] = artwork;
+    picker.close(); await autoCreate();
+  };
+  $('#close-promotion-picker').onclick = () => picker.close();
+  async function checkPromotionCutouts(promotions, artwork) {
+    const cutouts = artwork.map((cutout, index) => {
+      const preview = document.createElement('canvas');
+      const scale = Math.min(1, 720 / Math.max(cutout.width, cutout.height));
+      preview.width = Math.round(cutout.width * scale); preview.height = Math.round(cutout.height * scale);
+      const ctx = preview.getContext('2d');
+      ctx.fillStyle = '#777777'; ctx.fillRect(0, 0, preview.width, preview.height);
+      ctx.drawImage(cutout, 0, 0, preview.width, preview.height);
+      return { text: promotions[index].text, image: preview.toDataURL('image/jpeg', 0.84) };
+    });
+    return (await api('/api/promotion/check', { cutouts })).checks;
+  }
+  function removeExtraPromotionCopy(cutout, erase) {
+    if (!erase.length) return cutout;
+    if (erase.some(box => box.width === 1 && box.height === 1)) return null;
+    const ctx = cutout.getContext('2d');
+    const bounds = promotionEraseBounds(ctx.getImageData(0, 0, cutout.width, cutout.height), erase);
+    for (const { x, y, width, height } of bounds) {
+      ctx.clearRect(x, y, width, height);
+    }
+    // Close the space left beneath the title and offer after the copy is removed.
+    const { data } = ctx.getImageData(0, 0, cutout.width, cutout.height);
+    let end = data.length - 1;
+    while (end > 0 && data[end] < 20) end -= 4;
+    if (end < 0) return null;
+    const height = Math.floor(end / (cutout.width * 4)) + 1;
+    if (height === cutout.height) return cutout;
+    const trimmed = document.createElement('canvas'); trimmed.width = cutout.width; trimmed.height = height;
+    trimmed.getContext('2d').drawImage(cutout, 0, 0);
+    return trimmed;
   }
   async function cropFrame(crop, quality = 0.95) {
     if (!crop || !Number.isInteger(crop.frameIndex) || !state.frames[crop.frameIndex] || !['x', 'y', 'width', 'height'].every(key => Number.isFinite(crop[key])) || crop.x < 0 || crop.y < 0 || crop.width <= 0 || crop.height <= 0 || crop.x >= 1 || crop.y >= 1) throw new Error('Video analysis returned an incomplete face or product reference. Please retry analysis.');
@@ -254,9 +383,11 @@
           try { const audio = await videoAudio(state.videoFile); if (audio) state.transcript = (await api('/api/transcribe', audio.body, audio.type)).transcript; else state.audioNote = 'No audible track detected; visual analysis used.'; }
           catch (error) { state.audioNote = 'Audio unavailable: ' + error.message + ' Visual analysis used.'; }
         }
-        $('#progress').textContent = 'Identifying the product, choosing model references and writing five taglines…';
+        $('#progress').textContent = 'Identifying the product, checking the ending for offers and writing five taglines…';
         const frames = state.frames.slice(0, 10).map(frame => ({ image: frame.analysisImage || frame.image, time: frame.time }));
-        const analysis = await api('/api/analyze', { frames, transcript: state.transcript, ...creativeInput(), supportsFaceSelection: true, faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description, image: state.faceLock.image } : null });
+        const endFrames = state.endFrames.map(({ time, image }) => ({ time, image }));
+        const recovery = state.promotionRecovery?.key === inputKey ? state.promotionRecovery : null;
+        const analysis = recovery?.analysis || await api('/api/analyze', { frames, endFrames, transcript: state.transcript, ...creativeInput(), supportsFaceSelection: true, faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description, image: state.faceLock.image } : null });
         if (!analysis || typeof analysis !== 'object') throw new Error('Video analysis was incomplete. Please retry analysis.');
         if (analysis.faceSelectionRequired || (!state.faceLock && Array.isArray(analysis.people) && analysis.people.length > 1)) {
           if (!Array.isArray(analysis.people) || analysis.people.length < 2) throw new Error('Could not read the detected faces. Please retry analysis.');
@@ -269,12 +400,35 @@
           const person = analysis.people[0]; state.faceLock = { ...person, image: await cropFrame(person, 0.9) }; state.pickedFaceId = person.id;
         }
         const references = await isolateReferences(analysis);
+        const promotions = analysis.promotions || [];
+        const artwork = promotions.map((promotion, index) => recovery?.artwork[index] || cropPromotion(promotion));
+        let failed = artwork.indexOf(null);
+        let cleanArtwork = artwork;
+        if (artwork.length && failed === -1) {
+          state.promotionRecovery = { key: creativeInputKey(), analysis, index: 0, artwork };
+          $('#progress').textContent = 'Checking the sale title and offer.';
+          const checks = await checkPromotionCutouts(promotions, artwork);
+          failed = checks.findIndex(check => check.reselect);
+          if (failed === -1) {
+            cleanArtwork = artwork.map((cutout, index) => removeExtraPromotionCopy(cutout, checks[index].erase)).filter(Boolean);
+            if (!cleanArtwork.length) failed = 0;
+          }
+        }
+        if (failed !== -1) {
+          state.promotionRecovery = { key: creativeInputKey(), analysis, index: failed, artwork };
+          $('#progress').textContent = 'Select the sale lettering to continue.';
+          openPromotionPicker(promotions[failed]);
+          return;
+        }
+        state.promotionRecovery = null; state.promotionArtwork = cleanArtwork;
         state.analysis = analysis; state.subjectReferences = references;
         state.analysisInputKey = creativeInputKey(); state.awaitingFaceSelection = false; renderCreativeReferences();
         state.selected = new Set(analysis.referenceIndices); drawFrames(); state.referenceSelection = JSON.stringify([...state.selected]);
         $('#product').value = state.analysis.product; $('#tagline').value = state.analysis.taglines.join('\n'); $('#background').value = state.analysis.background;
         $('#detected-product').textContent = state.analysis.product; $('#detected-person').textContent = state.analysis.person;
         $('#detected-story').textContent = state.analysis.summary; $('#detected-story').hidden = !state.analysis.summary;
+        $('#detected-promotion').textContent = promotions.map(promotion => promotion.text).join(' · ');
+        $('#promotion-summary').hidden = !promotions.length;
         $('#analysis-note').textContent = [state.analysis.reason, state.audioNote].filter(Boolean).join(' '); $('#analysis-summary').hidden = false;
       }
       state.brief = makeBrief(); ready = true;
@@ -296,10 +450,50 @@
     }
     const scale = Math.min(canvas.width * 0.16 / source[2], canvas.height * 0.08 / source[3]);
     const width = source[2] * scale; const height = source[3] * scale; const margin = Math.round(canvas.width * 0.045);
-    const corner = logoCorners[index]; const x = corner.endsWith('right') ? canvas.width - margin - width : margin; const y = corner.startsWith('top') ? margin : canvas.height - margin - height;
+    const corner = brief.promotionArtwork.length ? 'bottom-left' : logoCorners[index]; const x = corner.endsWith('right') ? canvas.width - margin - width : margin; const y = corner.startsWith('top') ? margin : canvas.height - margin - height;
     ctx.drawImage(logo, ...source, x, y, width, height);
+    if (brief.promotionArtwork.length) {
+      const gap = canvas.height * 0.015;
+      const maxWidth = canvas.width * 0.43;
+      const maxHeight = canvas.height * 0.435 - gap * brief.promotionArtwork.length;
+      const widest = Math.max(...brief.promotionArtwork.map(artwork => artwork.width));
+      const combinedHeight = brief.promotionArtwork.reduce((sum, artwork) => sum + artwork.height, 0);
+      const groupScale = Math.min(maxWidth / widest, maxHeight / combinedHeight);
+      let top = canvas.height * 0.075;
+      for (const artwork of brief.promotionArtwork) {
+        const letteringWidth = Math.round(artwork.width * groupScale);
+        const letteringHeight = Math.round(artwork.height * groupScale);
+        const left = promotionSides[index] === 'left' ? margin : canvas.width - margin - letteringWidth;
+        ctx.drawImage(artwork, left, Math.round(top), letteringWidth, letteringHeight);
+        top += letteringHeight + gap;
+      }
+      const right = promotionSides[index] === 'right';
+      const tagline = brief.taglines[brief.taglines.length === 1 ? 0 : index];
+      drawPromotionTagline(ctx, tagline, right ? canvas.width - margin : margin, top, maxWidth, right);
+    }
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png')); if (!blob) throw new Error('Could not export the poster. Retry this variation.');
     return URL.createObjectURL(blob);
+  }
+  function drawPromotionTagline(ctx, tagline, anchor, top, maxWidth, right) {
+    const words = tagline.split(/\s+/);
+    const fontSize = Math.round(maxWidth * 0.079);
+    ctx.font = '700 ' + fontSize + 'px Arial, sans-serif';
+    let lines = [tagline];
+    if (ctx.measureText(tagline).width > maxWidth && words.length > 1) {
+      let best = Infinity;
+      for (let split = 1; split < words.length; split++) {
+        const candidate = [words.slice(0, split).join(' '), words.slice(split).join(' ')];
+        const width = Math.max(...candidate.map(line => ctx.measureText(line).width));
+        if (width < best) { best = width; lines = candidate; }
+      }
+    }
+    ctx.textAlign = right ? 'right' : 'left'; ctx.textBaseline = 'top'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#14142b'; ctx.fillStyle = '#fff'; ctx.lineWidth = 4;
+    lines.forEach((line, row) => {
+      const y = top + row * fontSize * 1.05;
+      ctx.strokeText(line, anchor, y, maxWidth);
+      ctx.fillText(line, anchor, y, maxWidth);
+    });
   }
   function download(index) { const link = document.createElement('a'); link.href = state.results[index]; link.download = 'plix-' + names[index].toLowerCase().replaceAll(' ', '-') + '.png'; document.body.append(link); link.click(); link.remove(); }
   function showPoster(index) { $('#large-poster').src = state.results[index]; $('#dialog-title').textContent = names[index]; $('#modal-download').onclick = () => download(index); $('#poster-dialog').showModal(); }
@@ -332,7 +526,9 @@
   async function generateOne(index) {
     state.active.add(index); state.errors[index] = null; renderCards();
     try {
-      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...state.brief, variation: index }), signal: AbortSignal.timeout(270000) });
+      const { promotionArtwork, ...brief } = state.brief;
+      const promoLayout = promotionArtwork.length ? { hasPromotion: true, promotionSide: promotionSides[index] } : { hasPromotion: false };
+      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...brief, ...promoLayout, variation: index }), signal: AbortSignal.timeout(270000) });
       let data; try { data = await response.json(); } catch { throw new Error('The server returned an invalid response. Please retry.'); }
       if (!response.ok) throw new Error(data.error || 'Generation failed.');
       state.results[index] = await compose(data.image, state.brief, index);
