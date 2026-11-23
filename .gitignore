@@ -3,3 +3,5 @@ site.tar.gz
 .env
 .env.*
 !.env.example
+outputs/
+test video/

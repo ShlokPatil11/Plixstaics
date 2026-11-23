@@ -1,8 +1,8 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { renderPage } from './render-page.mjs';
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [api, template, css, client] = await Promise.all(['worker/api.js', 'web/index.html', 'web/style.css', 'web/app.js'].map(read));
-const html = template.replace('/* STYLES */', css).replace('/* CLIENT */', client);
+const [api, html] = await Promise.all([read('worker/api.js'), renderPage()]);
 await mkdir(new URL('dist/server/', root), { recursive: true });
 await mkdir(new URL('dist/.openai/', root), { recursive: true });
 await writeFile(new URL('dist/server/index.js', root), api + '\nexport default createWorker(' + JSON.stringify(html) + ');\n');
