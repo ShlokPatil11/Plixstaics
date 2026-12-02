@@ -1,9 +1,52 @@
 (() => {
   const $ = selector => document.querySelector(selector);
-  const names = ['Botanical editorial', 'Color-block pop', 'After-hours studio', 'Soft color story', 'Product in focus'];
+  // Session persistence: the studio switch or a reload used to wipe everything held in page memory.
+  // The last session is kept in this browser (IndexedDB, per studio address) and restored on return.
+  // The uploaded video file itself is not stored: frames, analysis, face choice, form fields and posters are.
+  const SESSION_KEY = 'plix-session';
+  const blobByUrl = new Map();
+  const sessionStore = (() => {
+    const open = () => new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+      const request = indexedDB.open('studio-session', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('kv');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const run = (mode, work) => open().then(db => new Promise((resolve, reject) => {
+      const tx = db.transaction('kv', mode);
+      const request = work(tx.objectStore('kv'));
+      tx.oncomplete = () => { db.close(); resolve(request.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    }));
+    return {
+      get: key => run('readonly', store => store.get(key)).catch(() => undefined),
+      set: (key, value) => run('readwrite', store => store.put(value, key)).catch(error => console.warn('Could not save session', error)),
+      del: key => run('readwrite', store => store.delete(key)).catch(() => {}),
+    };
+  })();
+  let saveTimer = null; let sessionReady = false;
+  function scheduleSave() { if (!sessionReady) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveSession, 800); }
+  function clearSession() { clearTimeout(saveTimer); return sessionStore.del(SESSION_KEY); }
+  function saveSession() {
+    if (!state.frames.length || !state.analysis) return;
+    return sessionStore.set(SESSION_KEY, {
+      version: 1, savedAt: Date.now(),
+      frames: state.frames, selected: [...state.selected], packshot: state.packshot, creativeReferences: state.creativeReferences, referenceVersion,
+      analysis: state.analysis, analysisInputKey: state.analysisInputKey, transcript: state.transcript, audioNote: state.audioNote,
+      faces: state.faces, faceLock: state.faceLock, pickedFaceId: state.pickedFaceId, awaitingFaceSelection: state.awaitingFaceSelection,
+      subjectReferences: state.subjectReferences || null, referenceSelection: state.referenceSelection || null, brief: state.brief,
+      errors: state.errors, results: state.results.map(url => (url && blobByUrl.get(url)) || null),
+      fields: { product: $('#product').value, tagline: $('#tagline').value, background: $('#background').value, callouts: $('#callouts').value, researchNote: $('#research-note').textContent, researchedFor: state.researchedFor || null, format: $('#format').value, quality: $('#quality').value, notes: $('#creative-notes').value },
+      videoLabel: { name: $('#video-name').textContent, size: $('#video-size').textContent },
+    });
+  }
+  // TEST PHASE: only 2 posters per run (1 standard + 1 detailed) to limit generation cost.
+  const POSTER_COUNT = 2;
+  const names = ['Standard', 'Detailed'];
   const logoSource = '__PLIX_LOGO__';
   const logoCrop = [219, 164, 199, 64]; // Visible alpha bounds of the supplied PNG; keep its pixels unchanged.
-  const logoCorners = ['bottom-left', 'top-right', 'top-left', 'bottom-right', 'bottom-left'];
+  const logoCorners = ['bottom-left', 'bottom-right'];
   let logoPromise;
   function getBrandLogo() {
     if (!logoPromise) { const logo = new Image(); logo.src = logoSource; logoPromise = logo.decode().then(() => logo); }
@@ -11,10 +54,10 @@
   }
   const maxCreativeReferences = 5;
   let referenceVersion = 0;
-  const state = { frames: [], selected: new Set(), packshot: null, creativeReferences: [], videoUrl: null, videoFile: null, analysis: null, analysisInputKey: null, transcript: null, audioNote: '', faces: [], faceLock: null, pickedFaceId: null, awaitingFaceSelection: false, results: Array(5).fill(null), errors: Array(5).fill(null), configured: false, busy: false, extracting: false, loadingPackshot: false, loadingReferences: false, brief: null };
+  const state = { frames: [], selected: new Set(), packshot: null, creativeReferences: [], videoUrl: null, videoFile: null, analysis: null, analysisInputKey: null, transcript: null, audioNote: '', faces: [], faceLock: null, pickedFaceId: null, awaitingFaceSelection: false, results: Array(POSTER_COUNT).fill(null), errors: Array(POSTER_COUNT).fill(null), configured: false, busy: false, extracting: false, loadingPackshot: false, loadingReferences: false, brief: null };
   const inputs = () => document.querySelectorAll('#brief input, #brief textarea, #brief select, .frame, .face-option, #confirm-face, #capture, #remove-packshot, .remove-reference');
   function message(text, error = false) { $('#message').textContent = text; $('#message').className = error ? 'message error' : 'message'; }
-  function lock() { const busy = state.busy || state.extracting || state.loadingPackshot || state.loadingReferences; inputs().forEach(el => { el.disabled = busy; }); $('#creative-references').disabled = busy || state.creativeReferences.length >= maxCreativeReferences; $('#generate').disabled = busy || !state.configured || state.awaitingFaceSelection; $('#confirm-face').disabled = busy || !state.pickedFaceId || state.pickedFaceId === state.faceLock?.id; }
+  function lock() { const busy = state.busy || state.extracting || state.loadingPackshot || state.loadingReferences; inputs().forEach(el => { el.disabled = busy; }); $('#creative-references').disabled = busy || state.creativeReferences.length >= maxCreativeReferences; $('#generate').disabled = busy || !state.configured || state.awaitingFaceSelection; $('#confirm-face').disabled = busy || !state.pickedFaceId || state.pickedFaceId === state.faceLock?.id; scheduleSave(); }
   function creativeInput() { return { creativeNotes: $('#creative-notes').value.trim(), creativeReferences: state.creativeReferences }; }
   function creativeInputKey() { return JSON.stringify([$('#creative-notes').value.trim(), referenceVersion, state.faceLock?.id || null]); }
   function drawFrames() {
@@ -53,13 +96,13 @@
     if (!file || state.busy || state.extracting || state.loadingPackshot || state.loadingReferences) return;
     if (!file.type.startsWith('video/') || file.size > 200 * 1024 * 1024) { message('Choose a video under 200 MB.', true); return; }
     if (state.results.some(Boolean)) { state.pendingVideo = file; $('#replace-dialog').showModal(); return; }
-    state.extracting = true; lock(); message('Finding reference frames…');
+    state.extracting = true; clearSession(); lock(); message('Finding reference frames…');
     state.videoFile = file; state.analysis = null; state.audioNote = ''; $('#analysis-summary').hidden = true;
     state.analysisInputKey = null; state.transcript = null; renderCreativeReferences();
     state.faces = []; state.faceLock = null; state.pickedFaceId = null; state.awaitingFaceSelection = false; $('#face-picker').hidden = true;
     state.subjectReferences = null;
     state.errors.fill(null); renderCards(); $('#progress').hidden = true;
-    $('#product').value = ''; $('#tagline').value = ''; $('#background').value = '';
+    $('#product').value = ''; $('#tagline').value = ''; $('#background').value = ''; $('#callouts').value = ''; state.researchedFor = null; $('#research-note').textContent = 'Used only on the detailed poster. Check these facts before publishing.';
     state.packshot = null; $('#packshot').value = ''; $('#packshot-info').hidden = true;
     const video = $('#video'); video.controls = false; state.frames = []; state.selected.clear(); drawFrames(); $('#reference-section').hidden = true;
     if (state.videoUrl) URL.revokeObjectURL(state.videoUrl); state.videoUrl = URL.createObjectURL(file);
@@ -74,7 +117,7 @@
       state.selected.add(0); drawFrames();
       $('#video-name').textContent = file.name; $('#video-size').textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB · ' + Math.round(video.duration) + ' sec';
       $('#reference-section').hidden = false; $('#upload-hint').textContent = 'Video ready. Choose another to replace it.';
-      message(state.configured ? 'Video ready. Starting automatic analysis…' : 'Video ready. Connect OpenAI once to analyze and create all five posters automatically.');
+      message(state.configured ? 'Video ready. Starting automatic analysis…' : 'Video ready. Connect OpenAI once to analyze and create both test posters automatically.');
     } catch (error) { state.frames = []; state.selected.clear(); drawFrames(); message(error.message, true); }
     finally { state.extracting = false; video.controls = true; $('#video-file').value = ''; lock(); }
     if (state.frames.length && state.configured) await autoCreate();
@@ -168,15 +211,40 @@
     } finally { state.loadingReferences = false; lock(); }
   };
   $('#creative-notes').addEventListener('input', () => { renderCreativeReferences(); lock(); });
+  function readCallouts() {
+    const lines = $('#callouts').value.split('\n').map(line => line.trim()).filter(Boolean);
+    if (lines.length > 4 || lines.some(line => line.length > 40)) throw new Error('Use up to four poster details, 40 characters each.');
+    return lines;
+  }
+  // Web-search agent: look up the real product facts for the detailed poster. Failure never blocks generation.
+  async function researchProduct() {
+    const product = $('#product').value.trim();
+    if (!product || state.researchedFor === product) return;
+    $('#progress').textContent = 'Looking up verified product details online…';
+    try {
+      const found = await api('/api/research', { product, summary: state.analysis?.summary || '' });
+      state.researchedFor = product;
+      if (found.found && found.callouts.length) {
+        $('#callouts').value = found.callouts.join('\n');
+        $('#research-note').textContent = 'Found online' + (found.summary ? ': ' + found.summary : '.') + ' Sources: ' + found.sources.join(' · ') + '. Check before publishing.';
+      } else {
+        $('#callouts').value = '';
+        $('#research-note').textContent = 'Could not verify this product online. Type the right details above (one per line) or leave blank for a clean poster.';
+      }
+    } catch (error) {
+      $('#callouts').value = '';
+      $('#research-note').textContent = 'Online lookup unavailable (' + error.message + '). Type the details above or leave blank.';
+    }
+  }
   function makeBrief() {
     if (!state.frames.length || !state.selected.size) throw new Error('Upload a video and select at least one reference frame.');
     const taglines = $('#tagline').value.split('\n').map(t => t.trim()).filter(Boolean);
-    if (![1, 5].includes(taglines.length) || taglines.some(t => t.length > 90)) throw new Error('Enter one tagline for all five posters, or five lines with one tagline per poster (90 characters each).');
+    if (![1, 5].includes(taglines.length) || taglines.some(t => t.length > 90)) throw new Error('Enter one tagline for all posters, or five lines (the first two are used in test mode) (90 characters each).');
     if (!$('#product').value.trim()) throw new Error('Add your product name.');
     const selectedUnchanged = state.referenceSelection === JSON.stringify([...state.selected]);
     const fallbackFrames = [...state.selected].map(i => state.frames[i].image);
     const refs = selectedUnchanged && state.subjectReferences ? state.subjectReferences : state.faceLock ? { frames: [state.faceLock.image, ...fallbackFrames.slice(0, 3)], referenceRoles: ['person', ...fallbackFrames.slice(0, 3).map(() => 'scene')] } : { frames: fallbackFrames, referenceRoles: fallbackFrames.map(() => 'scene') };
-    return { product: $('#product').value.trim(), taglines, background: $('#background').value.trim(), format: $('#format').value, quality: $('#quality').value, ...refs, packshot: state.packshot, ...creativeInput(), referenceUses: state.analysis?.referenceUses || [], faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description } : null };
+    return { product: $('#product').value.trim(), taglines, background: $('#background').value.trim(), format: $('#format').value, quality: $('#quality').value, ...refs, packshot: state.packshot, ...creativeInput(), referenceUses: state.analysis?.referenceUses || [], faceLock: state.faceLock ? { id: state.faceLock.id, description: state.faceLock.description } : null, callouts: readCallouts() };
   }
   async function cropFrame(crop, quality = 0.95) {
     if (!crop || !Number.isInteger(crop.frameIndex) || !state.frames[crop.frameIndex] || !['x', 'y', 'width', 'height'].every(key => Number.isFinite(crop[key])) || crop.x < 0 || crop.y < 0 || crop.width <= 0 || crop.height <= 0 || crop.x >= 1 || crop.y >= 1) throw new Error('Video analysis returned an incomplete face or product reference. Please retry analysis.');
@@ -189,7 +257,7 @@
     return canvas.toDataURL('image/jpeg', quality);
   }
   async function isolateReferences(analysis) {
-    if (!Array.isArray(analysis?.referenceCrops) || !analysis.referenceCrops.length || !analysis.referenceCrops.some(crop => crop?.role === 'product') || (!state.faceLock && !analysis.referenceCrops.some(crop => crop?.role === 'person'))) throw new Error('Video analysis did not return usable subject references. Click Create 5 posters to retry analysis.');
+    if (!Array.isArray(analysis?.referenceCrops) || !analysis.referenceCrops.length || !analysis.referenceCrops.some(crop => crop?.role === 'product') || (!state.faceLock && !analysis.referenceCrops.some(crop => crop?.role === 'person'))) throw new Error('Video analysis did not return usable subject references. Click Create 2 test posters to retry analysis.');
     const frames = state.faceLock ? [state.faceLock.image] : []; const referenceRoles = state.faceLock ? ['person'] : [];
     for (const crop of analysis.referenceCrops.filter(crop => !state.faceLock || crop.role !== 'person').slice(0, state.faceLock ? 3 : 4)) {
       frames.push(await cropFrame(crop)); referenceRoles.push(crop.role);
@@ -206,7 +274,7 @@
       const detail = document.createElement('span'); detail.textContent = person.description;
       button.append(img, label, detail); button.onclick = () => { state.pickedFaceId = person.id; renderFaces(); }; $('#face-options').append(button);
     });
-    $('#face-lock-status').textContent = state.faceLock ? 'Face locked: ' + state.faceLock.label + '. This reference is used for all five posters.' : 'No person selected. Choose a face to continue.';
+    $('#face-lock-status').textContent = state.faceLock ? 'Face locked: ' + state.faceLock.label + '. This reference is used for both test posters.' : 'No person selected. Choose a face to continue.';
     $('#confirm-face').textContent = state.faceLock ? 'Use selected person for new batch' : 'Lock selected person & create posters'; lock();
   }
   async function useFace(person) {
@@ -277,10 +345,11 @@
         $('#detected-story').textContent = state.analysis.summary; $('#detected-story').hidden = !state.analysis.summary;
         $('#analysis-note').textContent = [state.analysis.reason, state.audioNote].filter(Boolean).join(' '); $('#analysis-summary').hidden = false;
       }
+      await researchProduct();
       state.brief = makeBrief(); ready = true;
-    } catch (error) { message(error.message, true); $('#progress').textContent = 'Analysis could not finish. Click Create 5 posters to retry.'; }
-    finally { state.busy = false; lock(); $('#generate').textContent = 'Create 5 posters'; }
-    if (ready) { state.results.fill(null); state.errors.fill(null); await run([0, 1, 2, 3, 4]); }
+    } catch (error) { message(error.message, true); $('#progress').textContent = 'Analysis could not finish. Click Create 2 test posters to retry.'; }
+    finally { state.busy = false; lock(); $('#generate').textContent = 'Create 2 test posters'; }
+    if (ready) { state.results.fill(null); state.errors.fill(null); await run([0, 1]); }
   }
   async function compose(image, brief, index) {
     const img = new Image(); img.src = 'data:image/png;base64,' + image; await img.decode();
@@ -299,7 +368,7 @@
     const corner = logoCorners[index]; const x = corner.endsWith('right') ? canvas.width - margin - width : margin; const y = corner.startsWith('top') ? margin : canvas.height - margin - height;
     ctx.drawImage(logo, ...source, x, y, width, height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png')); if (!blob) throw new Error('Could not export the poster. Retry this variation.');
-    return URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob); blobByUrl.set(url, blob); return url;
   }
   function download(index) { const link = document.createElement('a'); link.href = state.results[index]; link.download = 'plix-' + names[index].toLowerCase().replaceAll(' ', '-') + '.png'; document.body.append(link); link.click(); link.remove(); }
   function showPoster(index) { $('#large-poster').src = state.results[index]; $('#dialog-title').textContent = names[index]; $('#modal-download').onclick = () => download(index); $('#poster-dialog').showModal(); }
@@ -314,7 +383,7 @@
       } else {
         const sample = document.createElement('div'); sample.className = 'sample';
         const brand = document.createElement('canvas'); brand.width = logoCrop[2]; brand.height = logoCrop[3]; brand.className = 'sample-logo'; brand.setAttribute('aria-label', 'PLIX'); getBrandLogo().then(logo => brand.getContext('2d').drawImage(logo, ...logoCrop, 0, 0, brand.width, brand.height)).catch(() => {});
-        const title = document.createElement('span'); title.textContent = ['A fresh\nperspective.', 'A little\neveryday magic.', 'Good vibes.\nGreat color.', 'Your moment\nto glow.', 'Simply\nfeel good.'][index];
+        const title = document.createElement('span'); title.textContent = ['A fresh\nperspective.', 'Every\ndetail.'][index];
         const shape = document.createElement('div'); shape.className = 'sample-shape'; sample.append(brand, title, shape); visual.append(sample);
         const badge = document.createElement('span'); badge.className = 'sample-badge'; badge.textContent = state.errors[index] ? 'Needs retry' : state.busy ? (state.active?.has(index) ? 'Generating…' : 'Queued') : 'Layout preview'; visual.append(badge);
       }
@@ -326,13 +395,21 @@
       }
       card.append(visual, footer); $('#results').append(card);
     });
-    const count = state.results.filter(Boolean).length; $('#result-count').textContent = count + ' / 5 ready'; $('#results-label').textContent = count ? 'Your campaign, five ways.' : state.busy ? 'Your campaign is taking shape.' : 'One video. Five fresh directions.';
+    const count = state.results.filter(Boolean).length; $('#result-count').textContent = count + ' / ' + POSTER_COUNT + ' ready'; $('#results-label').textContent = count ? 'Your test posters.' : state.busy ? 'Your campaign is taking shape.' : 'One video. Two test directions.';
     $('#download-all').hidden = !count; $('#download-all').disabled = state.busy;
+  }
+  // Standard poster (0) keeps the original face-lock + model references. Detailed poster (1) is product-only: product crops, no face lock.
+  function briefFor(index) {
+    if (index !== 1) return { ...state.brief, variation: index };
+    const { frames, referenceRoles } = state.brief;
+    const keep = referenceRoles.map((role, i) => role === 'product' ? i : -1).filter(i => i >= 0);
+    const products = keep.length ? keep : [frames.length - 1];
+    return { ...state.brief, variation: index, frames: products.map(i => frames[i]), referenceRoles: products.map(() => 'product'), faceLock: null };
   }
   async function generateOne(index) {
     state.active.add(index); state.errors[index] = null; renderCards();
     try {
-      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...state.brief, variation: index }), signal: AbortSignal.timeout(270000) });
+      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(briefFor(index)), signal: AbortSignal.timeout(270000) });
       let data; try { data = await response.json(); } catch { throw new Error('The server returned an invalid response. Please retry.'); }
       if (!response.ok) throw new Error(data.error || 'Generation failed.');
       state.results[index] = await compose(data.image, state.brief, index);
@@ -343,10 +420,10 @@
     if (state.busy) return;
     state.busy = true; state.active = new Set(); lock(); $('#generate').textContent = 'Creating your posters…'; $('#progress').hidden = false; $('#progress').textContent = 'Keep this page open while your posters are generated.'; message('Generating with your selected reference frames. This can take several minutes.');
     const queue = [...indices];
-    const work = async () => { while (queue.length) { await generateOne(queue.shift()); $('#progress').textContent = state.results.filter(Boolean).length + ' of 5 posters ready. Keep this page open.'; } };
-    await Promise.all([work(), work()]); state.busy = false; lock(); renderCards(); $('#generate').textContent = 'Create 5 posters';
-    const count = state.results.filter(Boolean).length; $('#progress').textContent = count === 5 ? 'All five posters are ready to review.' : count + ' of 5 ready. Retry the failed variations below.';
-    message(count === 5 ? 'Ready. Your video has become five posters with AI-written taglines. Review before publishing.' : 'Some posters could not be generated. Successful posters are available to download.', count < 5);
+    const work = async () => { while (queue.length) { await generateOne(queue.shift()); $('#progress').textContent = state.results.filter(Boolean).length + ' of ' + POSTER_COUNT + ' posters ready. Keep this page open.'; } };
+    await Promise.all([work(), work()]); state.busy = false; lock(); renderCards(); $('#generate').textContent = 'Create 2 test posters';
+    const count = state.results.filter(Boolean).length; $('#progress').textContent = count === POSTER_COUNT ? 'Both test posters are ready to review.' : count + ' of ' + POSTER_COUNT + ' ready. Retry the failed variations below.';
+    message(count === POSTER_COUNT ? 'Ready. Your video has become two test posters (standard + detailed). Review before publishing.' : 'Some posters could not be generated. Successful posters are available to download.', count < POSTER_COUNT);
   }
   $('#brief').onsubmit = async event => {
     event.preventDefault(); if (state.busy || state.extracting || state.loadingPackshot || state.loadingReferences || !state.configured) return;
@@ -356,7 +433,7 @@
       if (state.results.some(Boolean)) { state.pendingFace = null; state.pendingVideo = null; state.pendingReanalyze = needsAnalysis; state.pendingBrief = needsAnalysis ? null : makeBrief(); $('#replace-dialog').showModal(); return; }
       if (needsAnalysis) { await autoCreate(); return; }
       const brief = makeBrief();
-      state.brief = brief; state.results.fill(null); state.errors.fill(null); await run([0, 1, 2, 3, 4]);
+      state.brief = brief; state.results.fill(null); state.errors.fill(null); await run([0, 1]);
     } catch (error) { message(error.message, true); }
   };
   $('#confirm-replace').onclick = async () => {
@@ -364,10 +441,10 @@
     if (state.pendingVideo) { const file = state.pendingVideo; state.pendingVideo = null; await loadVideo(file); return; }
     if (state.pendingFace) { const person = state.pendingFace; state.pendingFace = null; await useFace(person); return; }
     if (state.pendingReanalyze) { state.pendingReanalyze = false; await autoCreate(); return; }
-    state.brief = state.pendingBrief; await run([0, 1, 2, 3, 4]);
+    state.brief = state.pendingBrief; await run([0, 1]);
   };
   $('#cancel-replace').onclick = () => { state.pendingFace = null; state.pendingVideo = null; state.pendingReanalyze = false; $('#replace-dialog').close(); }; $('#replace-dialog').addEventListener('cancel', () => { state.pendingFace = null; state.pendingVideo = null; state.pendingReanalyze = false; }); $('#close-dialog').onclick = () => $('#poster-dialog').close();
-  $('#download-all').onclick = async () => { for (let i = 0; i < 5; i++) if (state.results[i]) { download(i); await new Promise(resolve => setTimeout(resolve, 250)); } };
+  $('#download-all').onclick = async () => { for (let i = 0; i < POSTER_COUNT; i++) if (state.results[i]) { download(i); await new Promise(resolve => setTimeout(resolve, 250)); } };
   window.addEventListener('beforeunload', event => { if (state.busy) { event.preventDefault(); event.returnValue = ''; } });
   async function checkConnection() {
     $('#recheck').disabled = true;
@@ -380,5 +457,38 @@
     } catch { state.configured = false; $('#connection-text').textContent = 'Could not check connection'; message('Unable to reach the server. Check the connection again.', true); }
     finally { $('#recheck').disabled = false; lock(); }
   }
-  $('#recheck').onclick = checkConnection; renderCards(); checkConnection();
+  async function restoreSession() {
+    try {
+      if (state.frames.length) return;
+      const saved = await sessionStore.get(SESSION_KEY);
+      if (!saved || saved.version !== 1 || !saved.analysis || !Array.isArray(saved.frames) || !saved.frames.length) return;
+      Object.assign(state, {
+        frames: saved.frames, selected: new Set(saved.selected || []), packshot: saved.packshot || null, creativeReferences: saved.creativeReferences || [],
+        analysis: saved.analysis, analysisInputKey: saved.analysisInputKey, transcript: saved.transcript, audioNote: saved.audioNote || '',
+        faces: saved.faces || [], faceLock: saved.faceLock || null, pickedFaceId: saved.pickedFaceId || null, awaitingFaceSelection: Boolean(saved.awaitingFaceSelection),
+        subjectReferences: saved.subjectReferences || null, referenceSelection: saved.referenceSelection || null, brief: saved.brief || null,
+        errors: Array.from({ length: POSTER_COUNT }, (_, i) => saved.errors?.[i] || null),
+        results: Array.from({ length: POSTER_COUNT }, (_, i) => { const blob = saved.results?.[i]; if (!blob) return null; const url = URL.createObjectURL(blob); blobByUrl.set(url, blob); return url; }),
+      });
+      referenceVersion = saved.referenceVersion || 0;
+      const fields = saved.fields || {};
+      $('#product').value = fields.product || ''; $('#tagline').value = fields.tagline || ''; $('#background').value = fields.background || '';
+      $('#callouts').value = fields.callouts || ''; if (fields.researchNote) $('#research-note').textContent = fields.researchNote; state.researchedFor = fields.researchedFor || null;
+      if (fields.format) $('#format').value = fields.format; if (fields.quality) $('#quality').value = fields.quality; $('#creative-notes').value = fields.notes || '';
+      if (state.packshot) { $('#packshot-preview').src = state.packshot; $('#packshot-info').hidden = false; $('#packshot-name').textContent = 'Saved packshot'; }
+      $('#video-name').textContent = saved.videoLabel?.name || 'Previous video'; $('#video-size').textContent = 'Video file not stored · frames and posters restored';
+      $('#reference-section').hidden = false; $('#upload-hint').textContent = 'Restored your last session. Choose a video to start a new one.';
+      drawFrames(); renderCreativeReferences(); renderFaces();
+      $('#detected-product').textContent = state.analysis.product || ''; $('#detected-person').textContent = state.analysis.person || '';
+      $('#detected-story').textContent = state.analysis.summary || ''; $('#detected-story').hidden = !state.analysis.summary;
+      $('#analysis-note').textContent = [state.analysis.reason, state.audioNote].filter(Boolean).join(' '); $('#analysis-summary').hidden = false;
+      renderCards();
+      const count = state.results.filter(Boolean).length;
+      $('#progress').hidden = false; $('#progress').textContent = count === POSTER_COUNT ? 'Restored your last session. Both test posters are ready.' : 'Restored your last session. ' + count + ' of ' + POSTER_COUNT + ' posters finished; retry the rest below.';
+      message('Restored your previous session. The video file itself is not stored.');
+    } catch (error) { console.warn('Could not restore session', error); }
+  }
+  $('#brief').addEventListener('input', scheduleSave); $('#brief').addEventListener('change', scheduleSave);
+  $('#recheck').onclick = checkConnection; renderCards();
+  restoreSession().finally(() => { sessionReady = true; checkConnection(); });
 })();

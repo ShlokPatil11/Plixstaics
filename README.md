@@ -1,5 +1,18 @@
 # PLIX Creative Studio
 
+## Repository layout (`final` branch)
+
+| Path | What it is | Run |
+|---|---|---|
+| `/` (this folder) | **PLIX Creative Studio**: Cloudflare Worker + browser app, port 3000 | `npm run dev` |
+| [`joyun_static/`](joyun_static) | **Joyun Ad Multiplier Studio**: Node server + browser app, port 4173. Includes the *Static generator* tab (posters from typed details and product photos) | `cd joyun_static && npm start` |
+
+The two studios link to each other from the header switch. Each keeps its own saved session in the browser.
+
+**Test phase:** every generation costs OpenAI credits, so both studios currently make **2 posters per run** (1 standard/aesthetic + 1 product-only detailed). The caps are `TEST_POSTER_LIMIT` in `worker/api.js`, and `TEST_POSTER_COUNT` / `TEST_CONCEPT_IDS` in the Joyun app and server.
+
+**Secrets:** copy `.env.example` to `.env` in each studio and add your own keys. `.env` is git-ignored; never commit a real key.
+
 Upload one trending video. The app automatically reads the visuals and spoken message, identifies the main product and visible person, selects reference frames, writes five distinct taglines, chooses a packaging-inspired background, and generates five static ad posters. No product or tagline entry is required.
 
 Optionally add creative instructions and attach up to five images before uploading the video. The AI identifies how to use each attachment, such as theme, layout, product detail or a standalone logo. Mention a filename in the notes to clarify which image to use. The video still supplies the model and product set. JPG, PNG and WebP files up to 15 MB each are resized before submission, with transparency preserved. Use a transparent PNG for a logo. An explicitly quoted tagline goes into the brief for all five posters. Otherwise, AI writes five headlines.
@@ -16,6 +29,8 @@ Requires Node.js 22 or newer. No dependencies to install.
 2. Set `OPENAI_API_KEY` in `.env` using your editor. Do not commit the key.
 3. Run `npm run dev` and open `http://127.0.0.1:3000`.
 
+To switch studios, also run `npm start` from `../joyun_static` on its default port, `4173`. The header switch opens Joyun in the same tab, and Joyun links back to Plix on port `3000`.
+
 Without a key, video upload, frame selection and the creative brief still work. Generation stays disabled until configuration is present. Restart the local server after changing `.env`, then click **Check**.
 
 ## Workflow
@@ -31,7 +46,7 @@ Without a key, video upload, frame selection and the creative brief still work. 
 
 `npm run build` produces a self-contained Cloudflare Worker ES module at `dist/server/index.js` plus `.openai/hosting.json`. The source separates API, browser code and styles; the build embeds the frontend into the Worker. Keep the hosted Site private: its platform access policy protects the paid generation endpoint. A public deployment would require application authentication and spending controls first.
 
-Set `OPENAI_API_KEY` as a **server environment secret** in Site configuration. Optional `OPENAI_IMAGE_MODEL` defaults to `gpt-image-2.5-sunburst`. The implementation uses the documented JSON Images Edit API with data URL references, PNG output, standard/high quality and 1024×1024 or 1024×1280 generation sizes. Model overrides must support those sizes and the same API fields. [Official API documentation](https://developers.openai.com/api/reference/resources/images/methods/edit).
+Set `OPENAI_API_KEY` as a **server environment secret** in Site configuration. Optional `OPENAI_IMAGE_MODEL` defaults to `gpt-image-2`. The implementation uses the documented JSON Images Edit API with data URL references, PNG output, standard/high quality and 1024×1024 or 1024×1280 generation sizes. Model overrides must support those sizes and the same API fields. [Official API documentation](https://developers.openai.com/api/reference/resources/images/methods/edit).
 
 Analysis uses `OPENAI_ANALYSIS_MODEL` (default `gpt-5.4-mini`) with Responses API image inputs and a strict JSON schema. Speech uses `OPENAI_TRANSCRIBE_MODEL` (default `gpt-transcribe`). These are optional server environment settings. [Vision documentation](https://developers.openai.com/api/docs/guides/images-vision), [speech transcription](https://developers.openai.com/api/docs/guides/speech-to-text).
 

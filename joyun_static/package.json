@@ -1,0 +1,14 @@
+{
+  "name": "ad-multiplier-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Turn product videos into a set of static ad creatives with OpenAI.",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "check": "node --check server.js && node --check public/app.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
