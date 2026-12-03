@@ -254,7 +254,7 @@ async function providerJson(url, options) {
 }
 const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' };
 const json = (data, status = 200) => Response.json(data, { status, headers });
-export function createWorker(html) {
+export function createWorker(html, { localAnimation = false } = {}) {
   return {
     async fetch(request, env = {}) {
       const url = new URL(request.url);
@@ -350,7 +350,11 @@ export function createWorker(html) {
           if (!image) throw new HttpError(502, 'OpenAI returned no image. Please retry this variation.');
           return json({ image, name: directions[brief.variation][0] });
         }
-        if (url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) return new Response(request.method === 'HEAD' ? null : html, { headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'" } });
+        if (url.pathname === '/' && ['GET', 'HEAD'].includes(request.method)) {
+          const localMedia = localAnimation ? " 'self'" : '';
+          const policy = `default-src 'self'; script-src 'unsafe-inline'${localMedia}; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:${localMedia}; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'`;
+          return new Response(request.method === 'HEAD' ? null : html, { headers: { ...headers, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': policy } });
+        }
         return json({ error: 'Not found.' }, 404);
       } catch (error) {
         if (['TimeoutError', 'AbortError'].includes(error.name)) return json({ error: 'Generation timed out. Retry this variation; the previous request may still incur a charge.' }, 504);

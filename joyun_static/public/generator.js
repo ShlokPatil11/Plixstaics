@@ -158,7 +158,16 @@
   async function recomposeAll() {
     if (!g.copy) return;
     for (const item of g.results) {
-      if (item?.raw) { try { item.composed = await composeStatic(item.raw); } catch { /* keep previous */ } }
+      if (item?.raw) {
+        try {
+          const composed = await composeStatic(item.raw);
+          if (composed !== item.composed && item.motion) {
+            item.motion.dataset.cancelled = 'true';
+            delete item.motion;
+          }
+          item.composed = composed;
+        } catch { /* keep previous */ }
+      }
     }
     renderCards();
   }
@@ -193,7 +202,9 @@
         retry.addEventListener('click', () => run([index])); foot.append(retry);
       }
       if (g.errors[index]) { const error = document.createElement('p'); error.className = 'gen-error'; error.textContent = g.errors[index]; foot.append(error); }
-      card.append(preview, foot); ui.results.append(card);
+      card.append(preview, foot);
+      if (item?.motion) card.append(item.motion);
+      ui.results.append(card);
     });
   }
 
@@ -224,7 +235,11 @@
         setStatus(`Generating ${VARIANTS[index].name.toLowerCase()}… keep this page open.`);
         try {
           const result = await postJson('/api/static-generate', { ...body, variant: VARIANTS[index].id });
-          g.results[index] = { raw: result.image, composed: await composeStatic(result.image) };
+          const composed = await composeStatic(result.image);
+          const previous = g.results[index]?.motion;
+          if (previous) previous.dataset.cancelled = 'true';
+          const motion = window.PosterMotion?.(composed, 'joyun-static-' + VARIANTS[index].id);
+          g.results[index] = { raw: result.image, composed, motion };
         } catch (error) { g.errors[index] = error.message; }
         renderCards();
       }
@@ -239,6 +254,7 @@
   ui.form.addEventListener('submit', event => {
     event.preventDefault();
     if (g.results.some(item => item?.composed) && !confirm('Replace the current posters? This runs a new paid batch.')) return;
+    for (const item of g.results) if (item?.motion) item.motion.dataset.cancelled = 'true';
     g.results.fill(null); g.errors.fill(null);
     run(VARIANTS.map((_, index) => index));
   });

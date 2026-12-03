@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const JOYUN_BRAND_SYSTEM = require('./public/brand-system.js');
 
 // ── Load .env file if present ─────────────────────────────────────────────────
@@ -20,6 +21,11 @@ if (fs.existsSync(envPath)) {
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const PORT = Number(process.env.PORT || 4173);
+const animationModule = ['../scripts/lemonpeel.mjs', '../Plixstaics/scripts/lemonpeel.mjs']
+  .map(file => path.resolve(__dirname, file)).find(file => fs.existsSync(file));
+const animations = animationModule && process.env.LEMONPEEL_CANVAS_ID
+  ? import(pathToFileURL(animationModule).href).then(({ createAnimationRoutes }) => createAnimationRoutes(process.env.LEMONPEEL_CANVAS_ID, `http://127.0.0.1:${PORT}`))
+  : null;
 const API_KEY = process.env.OPENAI_API_KEY || '';
 const ANALYSIS_MODEL = process.env.OPENAI_ANALYSIS_MODEL || 'gpt-5.6-sol';
 const IMAGE_MODEL = process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2';
@@ -862,6 +868,15 @@ function serveStatic(req, res) {
 
 const server = http.createServer(async (req, res) => {
   try {
+    if (req.url.startsWith('/api/animations/')) {
+      if (animations && await (await animations)(req, res)) return;
+      if (req.url === '/api/animations/client.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.end();
+        return;
+      }
+    }
+    if (req.url === '/api/animations' && animations && await (await animations)(req, res)) return;
     if (req.method === 'GET' && req.url === '/api/status') {
       return sendJson(res, 200, {
         configured: Boolean(API_KEY), analysisModel: ANALYSIS_MODEL, imageModel: IMAGE_MODEL,

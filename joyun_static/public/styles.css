@@ -420,6 +420,11 @@ h2 { margin: 0; font: 800 clamp(25px,3vw,36px)/1.1 "Manrope"; letter-spacing: -.
 .gen-foot strong { font: 700 13px var(--studio-font); }
 .gen-foot button { border: 1px solid var(--studio-line); border-radius: 999px; padding: 7px 13px; background: transparent; color: var(--studio-text); font: 700 12px var(--studio-font); cursor: pointer; }
 .gen-foot button:disabled { opacity: .45; cursor: not-allowed; }
+.poster-motion { display: grid; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--studio-line); font-size: 13px; }
+.poster-motion p { margin: 0; }
+.poster-motion video { width: 100%; max-height: 240px; background: black; }
+.poster-motion button, .poster-motion a { justify-self: start; color: var(--studio-text); }
+.poster-motion button { padding: 6px 10px; border: 1px solid var(--studio-line); border-radius: 6px; background: transparent; }
 .gen-error { flex-basis: 100%; margin: 0; color: #ff9db0; font-size: 12px; line-height: 1.5; }
 @media (max-width: 860px) { .gen-layout { grid-template-columns: 1fr; } .gen-results { grid-template-columns: 1fr; } .gen-row { grid-template-columns: 1fr; } }
 .gen-form .gen-attach { display: inline-flex; align-items: center; gap: 8px; width: fit-content; }

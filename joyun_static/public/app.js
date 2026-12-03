@@ -867,6 +867,11 @@ async function cropProduct() {
 
 async function generateOne(index, card, manual) {
   const preview = card.querySelector('.creative-preview');
+  const previousMotion = card.querySelector('.poster-motion');
+  if (previousMotion) {
+    previousMotion.dataset.cancelled = 'true';
+    previousMotion.remove();
+  }
   preview.classList.add('loading');
   preview.classList.remove('failed');
   try {
@@ -889,6 +894,7 @@ async function generateOne(index, card, manual) {
     refreshDetailedPreview(index);
     try {
       const composed = await composeCreative(index);
+      if (window.PosterMotion) card.append(window.PosterMotion(composed, 'joyun-' + state.generated[index].concept.id));
       const saved = await postJson('/api/save-creative', {
         image: composed,
         index: index + 1,

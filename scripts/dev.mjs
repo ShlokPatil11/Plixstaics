@@ -2,10 +2,16 @@ import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { renderPage } from './render-page.mjs';
 import { createWorker } from '../worker/api.js';
+import { createAnimationRoutes } from './lemonpeel.mjs';
+const origin = 'http://127.0.0.1:' + (process.env.PORT || 3000);
+const canvas = process.env.LEMONPEEL_CANVAS_ID;
+const handleAnimation = createAnimationRoutes(canvas, origin);
 const server = createServer(async (incoming, outgoing) => {
   try {
-    const worker = createWorker(await renderPage());
-    const origin = 'http://127.0.0.1:' + (process.env.PORT || 3000);
+    if (await handleAnimation(incoming, outgoing)) return;
+    const html = await renderPage();
+    const page = canvas ? html.replace('<script>', '<script src="/api/animations/client.js"></script><script>') : html;
+    const worker = createWorker(page, { localAnimation: Boolean(canvas) });
     const init = { method: incoming.method, headers: incoming.headers };
     if (!['GET', 'HEAD'].includes(incoming.method)) { init.body = Readable.toWeb(incoming); init.duplex = 'half'; }
     const response = await worker.fetch(new Request(new URL(incoming.url, origin), init), process.env);

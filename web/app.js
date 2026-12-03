@@ -372,7 +372,13 @@
   }
   function download(index) { const link = document.createElement('a'); link.href = state.results[index]; link.download = 'plix-' + names[index].toLowerCase().replaceAll(' ', '-') + '.png'; document.body.append(link); link.click(); link.remove(); }
   function showPoster(index) { $('#large-poster').src = state.results[index]; $('#dialog-title').textContent = names[index]; $('#modal-download').onclick = () => download(index); $('#poster-dialog').showModal(); }
+  const motionPanels = new Map();
   function renderCards() {
+    for (const [poster, panel] of motionPanels) {
+      if (state.results.includes(poster)) continue;
+      panel.dataset.cancelled = 'true';
+      motionPanels.delete(poster);
+    }
     $('#results').replaceChildren();
     names.forEach((name, index) => {
       const card = document.createElement('article'); card.className = 'poster-card';
@@ -393,7 +399,10 @@
         const error = document.createElement('p'); error.className = 'card-error'; error.textContent = state.errors[index];
         const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Retry variation'; retry.className = 'retry'; retry.disabled = state.busy; retry.onclick = () => run([index]); footer.append(error, retry);
       }
-      card.append(visual, footer); $('#results').append(card);
+      card.append(visual, footer);
+      const motion = motionPanels.get(state.results[index]);
+      if (motion) card.append(motion);
+      $('#results').append(card);
     });
     const count = state.results.filter(Boolean).length; $('#result-count').textContent = count + ' / ' + POSTER_COUNT + ' ready'; $('#results-label').textContent = count ? 'Your test posters.' : state.busy ? 'Your campaign is taking shape.' : 'One video. Two test directions.';
     $('#download-all').hidden = !count; $('#download-all').disabled = state.busy;
@@ -413,6 +422,8 @@
       let data; try { data = await response.json(); } catch { throw new Error('The server returned an invalid response. Please retry.'); }
       if (!response.ok) throw new Error(data.error || 'Generation failed.');
       state.results[index] = await compose(data.image, state.brief, index);
+      const poster = state.results[index];
+      if (window.PosterMotion) motionPanels.set(poster, window.PosterMotion(blobByUrl.get(poster), 'plix-' + names[index].toLowerCase().replaceAll(' ', '-')));
     } catch (error) { state.errors[index] = error.name === 'TimeoutError' ? 'Request timed out. A previous request may still incur a charge.' : error.message; }
     finally { state.active.delete(index); renderCards(); }
   }

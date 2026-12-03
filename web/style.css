@@ -46,6 +46,10 @@
 .poster-card { min-width: 0; background: var(--studio-panel); border-color: var(--studio-line); }
 .poster-footer { padding: 12px; }
 .poster-footer strong { font-weight: 500; }
+.poster-motion { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.poster-motion p { margin: 0; }
+.poster-motion button, .poster-motion a { justify-self: start; color: var(--purple); }
+.poster-motion button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; }
 .sample > span { font-size: clamp(1rem, 2vw, 1.7rem); letter-spacing: -.045em; }
 .sample-badge { left: 8px; bottom: 8px; padding: 4px 7px; }
 dialog { background: var(--studio-panel); color: var(--studio-text); }
