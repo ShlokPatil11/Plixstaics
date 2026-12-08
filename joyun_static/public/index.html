@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Turn one product video into two on-brand test static ad creatives.">
+  <meta name="theme-color" content="#090a10">
+  <title>Ad Multiplier Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Manrope:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/brand-system.js"></script>
+</head>
+<body>
+  <header class="topbar studio-header">
+    <a class="brand" href="#">AD<span>×</span>STUDIO</a>
+    <nav class="studio-switcher" aria-label="Switch creative studio">
+      <a href="http://127.0.0.1:3000/">Plix</a>
+      <span aria-current="page">Joyun</span>
+    </nav>
+    <div class="top-actions header-actions">
+      <span id="apiStatus" class="api-status"><i></i> Checking OpenAI</span>
+      <button class="ghost-button studio-button" id="newProject" type="button">New project</button>
+    </div>
+  </header>
+
+  <main class="studio-main">
+    <nav class="mode-tabs" role="tablist" aria-label="Studio mode">
+      <button type="button" role="tab" id="modeVideoTab" aria-selected="true" aria-controls="videoMode">Video → statics</button>
+      <button type="button" role="tab" id="modeGenTab" aria-selected="false" aria-controls="generatorMode">Text → statics</button>
+    </nav>
+
+    <div id="videoMode" role="tabpanel" aria-labelledby="modeVideoTab">
+    <section class="hero studio-intro">
+      <div class="eyebrow"><span>VIDEO IN</span><b></b><span>2 TEST STATICS OUT</span></div>
+      <div>
+        <h1>Multiply one video into<br> <em>campaign-ready statics.</em></h1>
+        <p class="intro-description">We extract the model, products and usable props, remove video captions, then rebuild them into two test ad compositions: one aesthetic and one detailed.</p>
+      </div>
+    </section>
+
+    <section class="workspace-shell">
+      <nav class="steps" aria-label="Project steps">
+        <button class="step active" data-step="1"><span>1</span><small>Source</small></button>
+        <i></i>
+        <button class="step" data-step="2"><span>2</span><small>Analyze</small></button>
+        <i></i>
+        <button class="step" data-step="3"><span>3</span><small>Output</small></button>
+      </nav>
+
+      <section class="panel active" id="step1">
+        <div class="panel-heading">
+          <div><p class="kicker">SOURCE VIDEO</p><h2 class="section-title">Drop your product video</h2></div>
+          <span class="privacy-pill">Processed locally first</span>
+        </div>
+        <label class="dropzone" id="dropzone">
+          <input id="videoInput" type="file" accept="video/*">
+          <div class="upload-icon"><span>+</span></div>
+          <h3>Drop video here</h3>
+          <p>or click to browse · MP4, MOV, WebM</p>
+          <span class="browse-pill">Choose video</span>
+        </label>
+        <div class="video-card hidden" id="videoCard">
+          <video id="video" controls playsinline></video>
+          <div class="video-meta">
+            <div><strong id="videoName">Video.mp4</strong><span id="videoDetails">Ready to sample</span></div>
+            <button id="replaceVideo" class="icon-button" type="button" aria-label="Replace video">×</button>
+          </div>
+        </div>
+        <div class="reference-row">
+          <div><p class="kicker">STYLE LOCK</p><h3>Reference direction</h3><p>These guide gradient, type, spacing and finish—not product identity.</p></div>
+          <div class="reference-thumbs">
+            <img src="/assets/style-reference-1.jpeg" alt="Skincare editorial ad — model + product recomposed">
+            <img src="/assets/style-reference-2.jpeg" alt="Beauty product lineup with bold offer hierarchy">
+            <img src="/assets/style-reference-3.jpeg" alt="Playful beauty creative with product callouts">
+          </div>
+        </div>
+        <div class="connection-callout hidden" id="connectionCallout">
+          <div><span>OPENAI REQUIRED</span><strong>Connect a key to enable real recomposition</strong><p>Restart the local server with <code>OPENAI_API_KEY</code>. Screenshot fallback is disabled.</p></div>
+          <button class="secondary-button studio-button" id="copySetup" type="button">Copy setup command</button>
+        </div>
+        <div class="action-row"><span id="sourceHint">Add a video to continue</span><button class="primary-button studio-button" id="analyzeButton" disabled>Analyze video</button></div>
+        <div class="pipeline-row" aria-label="Recomposition pipeline">
+          <div><b>01</b><strong>Extract elements</strong><span>Model · products · props</span></div>
+          <i></i>
+          <div><b>02</b><strong>Clean source</strong><span>Remove captions and video UI</span></div>
+          <i></i>
+          <div><b>03</b><strong>Recompose</strong><span>New scene · hierarchy · shadows</span></div>
+        </div>
+      </section>
+
+      <section class="panel" id="step2">
+        <div class="panel-heading"><div><p class="kicker">CREATIVE DNA</p><h2 class="section-title">What the system found</h2></div><button class="ghost-button studio-button" id="backToSource">Change source</button></div>
+        <div class="analysis-loader" id="analysisLoader">
+          <div class="scan-orb"><span></span></div>
+          <h3>Reading your creative DNA</h3>
+          <p id="analysisProgress">Sampling key frames…</p>
+          <div class="progress-track"><i id="progressBar"></i></div>
+        </div>
+        <div class="analysis-results hidden" id="analysisResults">
+          <div class="frame-strip" id="frameStrip"></div>
+          <div class="dna-grid" id="dnaGrid"></div>
+          <section class="face-picker hidden" id="facePicker" aria-label="Choose the person for the aesthetic poster"><h3>Who should be in the poster?</h3><p>We found several people in the video. Choose one: their face is the identity reference for the aesthetic poster. No poster is generated until you choose.</p><div class="face-options" id="faceOptions" role="group" aria-label="People found in the video"></div><p class="face-status" id="faceStatus" role="status">No person selected. Choose a face to continue.</p></section>
+          <div class="action-row"><span>Two test creative angles are ready (aesthetic + detailed).</span><button class="primary-button studio-button" id="generateButton">Generate 2 test statics</button></div>
+        </div>
+      </section>
+
+      <section class="panel" id="step3">
+        <div class="panel-heading"><div><p class="kicker">CAMPAIGN SET</p><h2 class="section-title">Two angles. One visual system.</h2></div><button class="ghost-button studio-button" id="backToAnalysis">View analysis</button></div>
+        <div class="generation-status" id="generationStatus"><span>0 / 2</span><div><i></i></div><p>Preparing creative set…</p></div>
+        <section class="creative-copilot" id="creativeCopilot" aria-label="Creative copilot">
+          <div class="copilot-heading">
+            <div class="copilot-mark" aria-hidden="true">✦</div>
+            <div><strong>Creative copilot</strong><span>Tag a creative, describe the change, and add visual references.</span></div>
+            <button class="copilot-collapse" id="copilotCollapse" type="button" aria-expanded="true" aria-label="Collapse creative copilot">−</button>
+          </div>
+          <div class="copilot-content">
+            <div class="copilot-thread" id="copilotThread" aria-live="polite">
+              <div class="copilot-message assistant"><span>✦</span><p>Select <b>Edit with AI</b> on any image. I can answer questions or apply a targeted visual change.</p></div>
+            </div>
+            <div class="copilot-attachments hidden" id="copilotAttachments"></div>
+            <div class="copilot-composer">
+              <div class="copilot-target empty" id="copilotTarget"><span>@</span><b>Tag an image</b><button type="button" aria-label="Clear tagged image">×</button></div>
+              <textarea id="copilotPrompt" rows="2" placeholder="Try: Make the background warmer and keep the product colors unchanged" aria-label="Message creative copilot"></textarea>
+              <div class="copilot-tools">
+                <label class="attach-button"><input id="copilotFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden><span>＋</span> Add references</label>
+                <small>PNG, JPG or WebP · up to 3</small>
+                <button class="copilot-send" id="copilotSend" type="button" disabled><span>Send</span><b>↑</b></button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="creative-grid" id="creativeGrid"></div>
+        <div class="export-bar hidden" id="exportBar"><div><strong>Your set is ready</strong><span>Edit copy inline or export each square as PNG.</span></div><button class="secondary-button studio-button" id="regenerateAll">Regenerate all</button></div>
+      </section>
+    </section>
+    </div>
+
+    <section class="gen-shell hidden" id="generatorMode" role="tabpanel" aria-labelledby="modeGenTab">
+      <div class="gen-heading">
+        <p class="kicker">STATIC GENERATOR</p>
+        <h2 class="section-title">Posters from your details and product photos</h2>
+        <p>No video needed. Paste the poster text and details, add the product photos and get four Korean / Japanese-style posters: AI model, product-only, application close-up and before/after.</p>
+      </div>
+      <div class="gen-layout">
+        <form class="gen-form" id="genForm" novalidate>
+          <label>Brand <input id="genBrand" type="text" maxlength="60" value="Joyun" autocomplete="off"></label>
+          <label>Product name <input id="genProduct" type="text" maxlength="120" placeholder="e.g. Centella HydraBright Whipped Cleanser" autocomplete="off" required></label>
+          <label>Product details <span class="gen-hint">(the poster text is read from here)</span><textarea id="genDetails" rows="9" maxlength="2500" placeholder="Paste everything for the poster: tagline, before / after, price and offer, button text, ingredients, benefits…" required></textarea></label>
+          <label>Aspect ratio
+            <select id="genRatio">
+              <option value="1:1">1:1 · Square</option>
+              <option value="9:16">9:16 · Vertical</option>
+              <option value="both">Both · 1:1 and 9:16</option>
+            </select>
+          </label>
+          <label>Model look <span class="gen-hint">(AI-generated, fictional)</span>
+            <select id="genModel">
+              <option value="random" selected>Random Korean mix (new face every time)</option>
+              <option value="korean-female">Korean female</option>
+              <option value="korean-male">Korean male</option>
+              <option value="japanese-female">Japanese female</option>
+              <option value="japanese-male">Japanese male</option>
+            </select>
+          </label>
+          <div class="gen-photos">
+            <span class="gen-label">Product photos <span class="gen-hint">(1 to 3, clear front view)</span></span>
+            <label class="attach-button gen-attach"><input id="genFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden><span>＋</span> Add product photos</label>
+            <div class="gen-photo-list" id="genPhotoList"></div>
+          </div>
+          <div class="gen-photos">
+            <span class="gen-label">Reference poster <span class="gen-hint">(optional: the posters will be made similar to it)</span></span>
+            <label class="attach-button gen-attach"><input id="genRefFile" type="file" accept="image/png,image/jpeg,image/webp" hidden><span>＋</span> Add reference poster</label>
+            <div class="gen-photo-list" id="genRefList"></div>
+          </div>
+          <label>Extra direction <span class="gen-hint">(optional)</span><textarea id="genNotes" rows="2" maxlength="800" placeholder="e.g. mint and white palette, spring mood"></textarea></label>
+          <button class="primary-button studio-button" id="genGenerate" type="submit">Generate 4 posters</button>
+          <p class="gen-cost" id="genCost">4 images and 3 layout checks per format, plus a text call when your details change. Uses your OpenAI credits.</p>
+        </form>
+        <div class="gen-output">
+          <p class="gen-status" id="genStatus" role="status">Add details and product photos to begin.</p>
+          <div class="gen-copy hidden" id="genCopy" aria-live="polite"></div>
+          <div class="gen-results" id="genResults"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/poster-text.js"></script>
+  <script src="/api/animations/client.js"></script>
+  <script src="/app.js"></script>
+  <script src="/static-layout.js"></script>
+  <script src="/generator.js"></script>
+</body>
+</html>
