@@ -418,6 +418,7 @@ h2 { margin: 0; font: 800 clamp(25px,3vw,36px)/1.1 "Manrope"; letter-spacing: -.
 @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .gen-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 14px; }
 .gen-foot strong { font: 700 13px var(--studio-font); }
+.gen-foot a { color: var(--studio-text); font: 500 12px var(--studio-font); text-decoration: underline; }
 .gen-foot button { border: 1px solid var(--studio-line); border-radius: 999px; padding: 7px 13px; background: transparent; color: var(--studio-text); font: 700 12px var(--studio-font); cursor: pointer; }
 .gen-foot button:disabled { opacity: .45; cursor: not-allowed; }
 .poster-motion { display: grid; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--studio-line); font-size: 13px; }

@@ -46,6 +46,8 @@ Open **Text → statics**, enter the product name and poster details, then uploa
 
 The generator applies the Joyun brand-book palette to the campaign artwork and price styling. It keeps the packaging artwork on the packshot. Exports are 1080×1080 and 1080×1920 PNGs. Choosing both formats generates eight images and uses credits for each image. Regenerating a specific poster keeps its format.
 
+For Joyun Application posters, use the product name from the Joyun catalog, including the range if several products share a name. When a single match has a labeled formula close-up, the poster uses it as a texture reference and links to the product page. Otherwise, it uses the uploaded photos and details.
+
 ## Notes
 
 - Image generation has per-image API cost. Images are generated sequentially.

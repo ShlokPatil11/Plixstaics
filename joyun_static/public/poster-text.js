@@ -30,14 +30,30 @@ function posterHeadlineParts(headline, emphasis = '') {
 function drawPosterText(ctx, copy, brand, { variant, product, capture, toneContext = ctx, skinComparison = false, comparisonGradient = false } = {}) {
   const colors = window.JOYUN_BRAND_SYSTEM.colors;
   const height = ctx.canvas.height;
+  const model = variant === 'model';
   const comparison = variant === 'before-after';
   const application = variant === 'application';
   ctx.textBaseline = 'top'; ctx.textAlign = 'center';
-  const top = comparisonGradient
+  const top = model
+    ? { main: colors.core.white, accent: colors.core.superglow }
+    : comparisonGradient
     ? { main: POSTER_INK, accent: '#8F40FF' }
     : sampleTone(toneContext, 0, 330) > 0.55
       ? { main: POSTER_INK, accent: '#D072F7' }
       : { main: '#FFFFFF', accent: '#FDF179' };
+  function drawHeading(text, y, color, width, size) {
+    if (model) {
+      // Keep the contrast edge with the text when adaptive layout moves it over different artwork.
+      ctx.save();
+      ctx.strokeStyle = POSTER_INK;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(4, Math.round(size * 0.09));
+      ctx.strokeText(text, 540, y, width);
+      ctx.restore();
+    }
+    ctx.fillStyle = color;
+    ctx.fillText(text, 540, y, width);
+  }
   let y = 26;
 
   // brand line, K/J-ad style
@@ -57,17 +73,17 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, toneConte
     const parts = posterHeadlineParts(copy.headline, copy.emphasis || '');
     if (parts.lead) {
       const size = posterFit(ctx, parts.lead, 52, 26, 900, 700, POSTER_BRICOLAGE);
-      ctx.fillStyle = top.main; ctx.fillText(parts.lead, 540, y); y += size * 1.08;
+      drawHeading(parts.lead, y, top.main, model ? 900 : undefined, size); y += size * 1.08;
     }
     if (parts.focus) {
       const size = posterFit(ctx, parts.focus, 112, 40, 940, 800, POSTER_BRICOLAGE);
-      ctx.fillStyle = top.accent; ctx.fillText(parts.focus, 540, y); y += size * 1.0;
+      drawHeading(parts.focus, y, top.accent, model ? 940 : undefined, size); y += size * 1.0;
     }
   }
   const support = ((application || comparison) && copy?.productDetail) || copy?.support;
   if (support) {
     const size = posterFit(ctx, support, 25, 16, 880, 500, POSTER_MONTSERRAT);
-    ctx.fillStyle = top.main; ctx.fillText(support, 540, y + 10, 880); y += size + 22;
+    drawHeading(support, y + 10, top.main, 880, size); y += size + 22;
   }
 
   // before / after panel (solid white so it reads on any image)

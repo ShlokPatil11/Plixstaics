@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>AI Studio · Choose a studio</title>
+  <style>/* STYLES */</style>
+</head>
+<body>
+  <section class="intro" id="intro" aria-label="AI Studio introduction" hidden>
+    <video id="intro-video" muted playsinline preload="none" aria-hidden="true"></video>
+    <button class="skip" id="skip-intro" type="button">Skip intro <span aria-hidden="true">↗</span></button>
+  </section>
+  <main class="home" id="home" data-theme="plix">
+    <header class="masthead">
+      <span class="wordmark">AI Studio</span>
+      <nav class="masthead-actions" aria-label="Studio information">
+        <button type="button" data-dialog="studio-about" aria-haspopup="dialog">About</button>
+        <button type="button" data-dialog="studio-contact" aria-haspopup="dialog">Contact</button>
+      </nav>
+    </header>
+    <section aria-labelledby="home-title" class="selection">
+      <div class="section-head">
+        <h1 id="home-title" tabindex="-1">Choose your studio.</h1>
+      </div>
+      <div class="carousel" aria-roledescription="carousel" aria-label="Statics studios" role="region">
+        <div class="studios" id="studios">
+          <a class="studio plix" href="/plix" data-position="0" data-theme="plix">
+            <img class="studio-image" src="/landing/plix-statics.jpg" width="1672" height="941" alt="" draggable="false">
+            <div class="studio-footer">
+              <div><h2>PLIX Statics</h2><p>Video to statics</p></div>
+              <span class="open" aria-hidden="true">↗</span>
+            </div>
+          </a>
+          <a class="studio joyun" href="__JOYUN_URL__" data-position="1" data-theme="joyun">
+            <img class="studio-image" src="/landing/joyun-statics.png" width="697" height="625" alt="" draggable="false">
+            <div class="studio-footer">
+              <div><h2>Joyun Statics</h2><p>Video and text to statics</p></div>
+              <span class="open" aria-hidden="true">↗</span>
+            </div>
+          </a>
+          <article class="studio upcoming upcoming-sage" data-position="2" data-theme="sage"><div class="studio-footer"><h2>Coming Soon</h2></div></article>
+          <article class="studio upcoming upcoming-lilac" data-position="-2" data-theme="lilac"><div class="studio-footer"><h2>Coming Soon</h2></div></article>
+          <article class="studio upcoming upcoming-sand" data-position="-1" data-theme="sand"><div class="studio-footer"><h2>Coming Soon</h2></div></article>
+        </div>
+        <div class="controls" aria-label="Slide navigation" hidden>
+          <button class="arrow" type="button" id="previous" aria-label="Previous slide" aria-controls="studios">←</button>
+          <div class="dots" id="slide-select" role="group" aria-label="Choose a slide"></div>
+          <button class="arrow" type="button" id="next" aria-label="Next slide" aria-controls="studios">→</button>
+        </div>
+        <p class="visually-hidden" id="slide-status" aria-live="polite"></p>
+      </div>
+    </section>
+    <dialog class="studio-dialog" id="studio-about" aria-labelledby="about-title">
+      <h2 id="about-title">About AI Studio</h2>
+      <p>AI Studio brings PLIX and Joyun’s tools for creating static ads into one workspace.</p>
+      <ul>
+        <li><strong>PLIX Statics</strong> turns product videos into campaign posters.</li>
+        <li><strong>Joyun Statics</strong> creates skincare posters from videos or from a brief and product photos.</li>
+      </ul>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </dialog>
+    <dialog class="studio-dialog" id="studio-contact" aria-labelledby="contact-title">
+      <h2 id="contact-title">Contact</h2>
+      <p>For brand and product questions, contact PLIX or Joyun directly.</p>
+      <div class="contact-links">
+        <a href="https://plixlife.com/page/contact-us" target="_blank" rel="noopener noreferrer">Contact PLIX ↗</a>
+        <a href="https://joyun.in/pages/contact" target="_blank" rel="noopener noreferrer">Contact Joyun ↗</a>
+      </div>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </dialog>
+  </main>
+  <script>/* CLIENT */</script>
+</body>
+</html>

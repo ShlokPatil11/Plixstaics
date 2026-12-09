@@ -1,8 +1,9 @@
 // Live regression check of this application's endpoints with the user's test video.
-// Run while the local studio server is up. Makes paid analysis + five image calls.
+// Run while the local studio server is up. Makes paid analysis and image calls.
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { TEST_POSTER_LIMIT } from '../worker/api.js';
 const output = resolve(process.argv.find(arg => arg.startsWith('--output='))?.slice(9) || 'outputs/qa-v2'); await mkdir(output, { recursive: true });
 const video = process.argv.slice(2).find(arg => !arg.startsWith('--')) || resolve('test video', (await readdir('test video')).find(name => name.endsWith('.mp4')));
 const origin = process.env.STUDIO_URL || 'http://127.0.0.1:3000';
@@ -40,7 +41,7 @@ await writeFile(resolve(output, 'brief.json'), JSON.stringify(brief));
 if (process.argv.includes('--references-only')) { console.log('References saved for inspection.'); process.exit(0); }
 }
 const brief = JSON.parse(await readFile(resolve(output, 'brief.json'), 'utf8'));
-const queue = [0, 1, 2, 3, 4];
+const queue = Array.from({ length: TEST_POSTER_LIMIT }, (_, variation) => variation);
 async function generate() {
   while (queue.length) {
     const variation = queue.shift(); console.log('Generating concept ' + (variation + 1) + '…');
@@ -54,5 +55,7 @@ async function generate() {
   }
 }
 await Promise.all([generate(), generate()]);
-execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-start_number', '1', '-i', resolve(output, 'poster-%d.png'), '-vf', 'scale=512:512,tile=3x2', '-frames:v', '1', resolve(output, 'poster-contact-sheet.jpg')]);
-console.log('All five generated posters saved to ' + output);
+const columns = Math.min(3, TEST_POSTER_LIMIT);
+const rows = Math.ceil(TEST_POSTER_LIMIT / columns);
+execFileSync('ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-start_number', '1', '-i', resolve(output, 'poster-%d.png'), '-vf', `trim=end_frame=${TEST_POSTER_LIMIT},scale=512:512,tile=${columns}x${rows}`, '-frames:v', '1', resolve(output, 'poster-contact-sheet.jpg')]);
+console.log(`${TEST_POSTER_LIMIT} generated posters saved to ${output}`);

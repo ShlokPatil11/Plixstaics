@@ -1,5 +1,5 @@
 // Static generator tab: posters from typed details + product photos (no video).
-// All poster text (tagline, before/after, price, button) is read from the Product details box.
+// Poster text comes from Product details, with a default call to action.
 // Shares fonts, session store and helpers with app.js (loaded before this file).
 (() => {
   const VARIANTS = [
@@ -14,6 +14,7 @@
     return ratios.flatMap(format => VARIANTS.map(variant => ({ variant, ratio: format })));
   }
   const MAX_PHOTOS = 3;
+  const DEFAULT_CTA = 'Shop Now';
   const GEN_KEY = 'joyun-generator';
   const g = { photos: [], refPoster: null, copy: null, copyKey: '', jobs: makeJobs('1:1'), busy: false };
 
@@ -55,7 +56,8 @@
       photos: g.photos, refPoster: g.refPoster, copy: g.copy, copyKey: g.copyKey,
       jobs: g.jobs.map(({ variant, ratio, result, error }) => ({
         variant: variant.id, ratio, raw: result?.raw || null,
-        product: result?.product, copy: result?.copy, protectedAreas: result?.protectedAreas, skinComparison: result?.skinComparison, error
+        product: result?.product, copy: result?.copy, protectedAreas: result?.protectedAreas,
+        skinComparison: result?.skinComparison, textureSource: result?.textureSource, error
       }))
     });
   }
@@ -80,7 +82,12 @@
       job.error = item.error;
       if (!item.raw || !item.copy) return;
       try {
-        job.result = { raw: item.raw, product: item.product, copy: item.copy, protectedAreas: item.protectedAreas, skinComparison: item.skinComparison, composed: await composeStatic(item.raw, job, item.copy, item.product, item.protectedAreas, item.skinComparison) };
+        const composed = await composeStatic(item.raw, job, item.copy, item.product, item.protectedAreas, item.skinComparison);
+        job.result = {
+          raw: item.raw, product: item.product, copy: item.copy, protectedAreas: item.protectedAreas,
+          skinComparison: item.skinComparison, textureSource: item.textureSource, composed,
+          motion: posterMotion(composed, job, { prepareAutomatically: false })
+        };
       } catch { job.error = 'Could not restore this image. Regenerate to retry.'; }
     }));
     renderPhotos(); renderRef(); renderCopy(); renderCards(); updateCount();
@@ -154,9 +161,9 @@
     const rows = [
       ['Tagline', c.headline + (c.headlineWritten ? ' (written by AI, none found in your text)' : '')],
       ['Support', c.support], ['Product detail', c.productDetail], ['Before', c.before], ['After', c.after],
-      ['Price', [c.originalPrice && `${c.originalPrice} (struck out)`, c.offerPrice].filter(Boolean).join(' → ')], ['Button', c.cta]
+      ['Price', [c.originalPrice && `${c.originalPrice} (struck out)`, c.offerPrice].filter(Boolean).join(' → ')], ['Button', c.cta || DEFAULT_CTA]
     ].filter(([, value]) => value);
-    const title = document.createElement('p'); title.className = 'gen-copy-title'; title.textContent = 'Poster text read from your details';
+    const title = document.createElement('p'); title.className = 'gen-copy-title'; title.textContent = 'Poster text';
     ui.copy.append(title);
     rows.forEach(([label, value]) => {
       const row = document.createElement('p'); row.className = 'gen-copy-row';
@@ -168,6 +175,7 @@
 
   // ── typography lives in poster-text.js (shared with the video flow's product-only poster) ──
   async function composeStatic(raw, job, copy, product, protectedAreas, skinComparison) {
+    const posterCopy = { ...copy, cta: copy.cta || DEFAULT_CTA };
     const canvas = document.createElement('canvas');
     canvas.width = 1080;
     canvas.height = job.ratio === '9:16' ? 1920 : 1080;
@@ -176,11 +184,15 @@
     const image = await loadImage(raw);
     if (protectedAreas === undefined && !skinComparison) {
       drawCover(ctx, image, canvas.width, canvas.height);
-      drawPosterText(ctx, copy, '', { variant: job.variant.id, product });
+      drawPosterText(ctx, posterCopy, '', { variant: job.variant.id, product });
     } else {
-      drawAdaptivePoster(ctx, image, copy, job.variant.id, product, protectedAreas, skinComparison);
+      drawAdaptivePoster(ctx, image, posterCopy, job.variant.id, product, protectedAreas, skinComparison);
     }
     return canvas.toDataURL('image/png');
+  }
+
+  function posterMotion(composed, job, options) {
+    return window.PosterMotion?.(composed, `joyun-static-${job.variant.id}-${job.ratio.replace(':', 'x')}`, options);
   }
 
   for (const field of [ui.brand, ui.product, ui.details, ui.model, ui.notes]) field.addEventListener('input', scheduleSave);
@@ -224,7 +236,7 @@
       if (result) {
         const img = document.createElement('img'); img.src = result.composed; img.alt = name; preview.append(img);
       } else {
-        preview.textContent = activeJob === job ? 'Generating…' : error ? 'Needs retry' : g.busy ? 'Queued' : variant.name;
+        preview.textContent = activeJob === job ? 'Generating…' : error ? 'Needs retry' : g.busy ? 'Queued' : '';
         if (activeJob === job) preview.classList.add('loading');
       }
       const foot = document.createElement('div'); foot.className = 'gen-foot';
@@ -232,6 +244,14 @@
       if (result) {
         const save = document.createElement('button'); save.type = 'button'; save.textContent = 'Download PNG';
         save.addEventListener('click', () => download(job)); foot.append(save);
+        if (result.textureSource) {
+          const source = document.createElement('a');
+          source.href = result.textureSource;
+          source.target = '_blank';
+          source.rel = 'noopener noreferrer';
+          source.textContent = 'Joyun texture reference';
+          foot.append(source);
+        }
       }
       if (result || error) {
         const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = '↻ Regenerate'; retry.disabled = g.busy;
@@ -250,7 +270,7 @@
   function inputs() {
     const product = ui.product.value.trim(); const details = ui.details.value.trim();
     if (!product) throw new Error('Add the product name.');
-    if (!details) throw new Error('Add the product details (include the tagline, before/after, price and button text).');
+    if (!details) throw new Error('Add the product details, such as the tagline, before/after and price.');
     if (!g.photos.length) throw new Error('Add at least one product photo.');
     return { brand: ui.brand.value.trim() || 'Joyun', product, details, notes: ui.notes.value.trim(), modelLook: ui.model.value, productImages: [...g.photos], referenceImage: g.refPoster || '' };
   }
@@ -285,8 +305,11 @@ ${body.details}`;
           const result = await postJson('/api/static-generate', { ...body, variant: variant.id, ratio });
           const composed = await composeStatic(result.image, job, g.copy, body.product, result.protectedAreas ?? null, result.skinComparison);
           if (job.result?.motion) job.result.motion.dataset.cancelled = 'true';
-          const motion = window.PosterMotion?.(composed, `joyun-static-${variant.id}-${ratio.replace(':', 'x')}`);
-          job.result = { raw: result.image, composed, motion, product: body.product, copy: g.copy, protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison };
+          const motion = posterMotion(composed, job);
+          job.result = {
+            raw: result.image, composed, motion, product: body.product, copy: g.copy,
+            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison, textureSource: result.textureSource
+          };
         } catch (error) { job.error = error.message; }
       }
       const done = g.jobs.filter(job => job.result).length;

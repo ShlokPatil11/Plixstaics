@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const JOYUN_BRAND_SYSTEM = require('./public/brand-system.js');
+const { findCatalogTexture } = require('./catalog-texture.js');
 
 // ── Load .env file if present ─────────────────────────────────────────────────
 const envPath = path.join(__dirname, '.env');
@@ -825,6 +826,8 @@ async function staticGenerate(body) {
   const ratio = body.ratio ?? '1:1';
   if (!['1:1', '9:16'].includes(ratio)) throw Object.assign(new Error('Choose a valid poster aspect ratio.'), { status: 400 });
   const input = readStaticInput(body);
+  const catalogTexture = variant === 'application' && input.brand.toLowerCase() === 'joyun'
+    ? await findCatalogTexture(input.product) : null;
   const portrait = ratio === '9:16';
   const skinComparison = variant === 'before-after';
   const customSize = /^gpt-image-(?:2|2\.5-(?:sunburst|flare))(?:$|-)/.test(IMAGE_MODEL);
@@ -871,15 +874,17 @@ ${userRef
 VARIANT: PRODUCT ONLY, TOP-VIEW AESTHETIC.
 - NO PEOPLE: no model, face, hands or body parts (even if the reference poster has people).
 - Shoot the product from a high top-down (bird's-eye / flat-lay) angle, or a steep three-quarter top view, as the large, sharp hero, centred in the lower two-thirds of the canvas.
+- Fill the background around the packshot with roughly 10 to 16 small, glossy elements, like the lively AI model campaign. Scatter bubbles, translucent droplets, tiny splashes and highlights down both sides, across the lower background and near the corners. Mix sharp details with softly blurred shapes at different depths. Include botanicals only when the product details support them.
+- Keep the product silhouette and label clear. Let small, low-contrast elements reach the edges of the text bands and keep the headline, price and call-to-action areas calm and easy to read.
 ${userRef
-    ? '- Follow the reference poster for the background style, colour story, props and lighting, minus any people.'
-    : `- Build a pretty minimal still life around it: translucent acrylic or glossy pedestal shapes, soft shadows, a few glossy droplets or bubbles, and one or two real ingredients or botanicals ONLY if the product details support them.
-- Smooth Joyun pastel gradient coordinated with the product colours, with a soft glow. Crisp reflections, specular highlights and a refined, airy K/J-beauty finish.`}${refRule}`;
+    ? '- Use the reference poster’s colour story, lighting and prop style throughout this fuller background.'
+    : '- Use a vivid Joyun pop-colour gradient that complements the product packaging. Ground the hero packshot on a translucent acrylic or glossy surface with soft shadows, crisp reflections and a refined K/J-beauty finish.'}${refRule}`;
   } else if (variant === 'application') {
     prompt = `${common}
 VARIANT: MACRO PRODUCT APPLICATION.
 - Photograph ${look} in an extreme beauty close-up of the intended application area. Use the face, lips or body area that suits the stated product directions. A fingertip or the actual applicator visibly spreads or dabs the product on that area with realistic anatomy.
 - Make the texture the hero: show the real consistency, sheen and spread on skin based on the photos and supplied details. Preserve pores and natural skin texture. Use subtle neutral texture if the details give no reliable cue. Do not invent ingredients or imply a treatment result.
+${catalogTexture ? '- Match the official Joyun texture close-up for the formula’s color, opacity, sheen and consistency on skin. Use it for the formula only. Keep the fictional model, original composition and packaging from the uploaded product photos.' : ''}
 - Put one complete, clearly readable packshot next to the close-up, within the middle band with enough space for the header and footer. Make a unified product ad rather than a collage of unrelated shots.
 - If a reference poster is attached, borrow its lighting, mood and styling while retaining this macro application composition.`;
   } else {
@@ -893,11 +898,18 @@ VARIANT: BEFORE/AFTER SKIN APPEARANCE.
   }
   const content = [{ type: 'input_text', text: prompt }, { type: 'input_text', text: 'PRODUCT PHOTOS: copy the packaging from these with maximum fidelity.' }];
   input.productImages.forEach(image_url => content.push({ type: 'input_image', image_url, detail: 'high' }));
+  if (catalogTexture) {
+    content.push({ type: 'input_text', text: 'OFFICIAL JOYUN FORMULA CLOSE-UP: use the visible product texture only. Ignore any text, graphics, people or composition in this image.' });
+    content.push({ type: 'input_image', image_url: catalogTexture.image, detail: 'high' });
+  }
   if (userRef) {
     content.push({ type: 'input_text', text: 'USER REFERENCE POSTER: use it as directed above. The selected poster layout and Joyun palette take priority. Never copy its brand, logos, text or people.' });
     content.push({ type: 'input_image', image_url: input.referenceImage, detail: 'high' });
-  } else if (variant === 'model') {
-    content.push({ type: 'input_text', text: 'STYLE REFERENCES for pose energy, pop-colour backgrounds and small related floating elements only. Do not copy the people, products or text in them.' });
+  } else if (variant === 'model' || variant === 'product') {
+    const guidance = variant === 'model'
+      ? 'STYLE REFERENCES for pose energy, pop-colour backgrounds and small related floating elements only. Do not copy the people, products or text in them.'
+      : 'STYLE REFERENCES for pop-colour backgrounds and the density, depth and placement of floating elements only. Keep this poster product-only and use the uploaded product photos for the packshot.';
+    content.push({ type: 'input_text', text: guidance });
     for (const file of MODEL_REFS) {
       try { content.push({ type: 'input_image', image_url: `data:image/jpeg;base64,${fs.readFileSync(path.join(PUBLIC_DIR, 'assets', file)).toString('base64')}`, detail: 'low' }); }
       catch (error) { console.error('[static] model reference missing:', file); }
@@ -914,7 +926,7 @@ VARIANT: BEFORE/AFTER SKIN APPEARANCE.
   if (!imageCall) throw Object.assign(new Error(extractOutputText(payload) || 'The image-generation tool returned no image.'), { status: 502 });
   const image = `data:image/png;base64,${imageCall.result}`;
   if (skinComparison) return { image, skinComparison: true };
-  return { image, protectedAreas: await findPosterSubjects(image, variant) };
+  return { image, protectedAreas: await findPosterSubjects(image, variant), ...(catalogTexture ? { textureSource: catalogTexture.productUrl } : {}) };
 }
 
 function serveStatic(req, res) {

@@ -8,7 +8,7 @@
     return data;
   }
 
-  window.PosterMotion = function posterMotion(poster, name) {
+  window.PosterMotion = function posterMotion(poster, name, { prepareAutomatically = true } = {}) {
     const panel = document.createElement('section');
     panel.className = 'poster-motion';
     panel.setAttribute('aria-label', 'Poster animation');
@@ -103,7 +103,14 @@
       }
     }
 
-    prepare();
+    if (prepareAutomatically) {
+      prepare();
+    } else {
+      status.textContent = 'Check the LemonPeel credit estimate before animating.';
+      action.textContent = 'Set up animation';
+      action.onclick = prepare;
+      action.hidden = false;
+    }
     return panel;
   };
 })();

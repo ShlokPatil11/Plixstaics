@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
-import { createWorker, validateBrief, buildPrompt, validateAnalysisInput, validateAnalysisResult, expandReferenceCrop, extractRequestedTagline, validatePeople } from '../worker/api.js';
+import { createWorker, validateResearchInput, readResearchResult, TEST_POSTER_LIMIT, validateBrief, buildPrompt, validateAnalysisInput, validateAnalysisResult, expandReferenceCrop, extractRequestedTagline, validatePeople } from '../worker/api.js';
 const worker = createWorker('<h1>Studio</h1>');
 const image = 'data:image/jpeg;base64,/9j/AA==';
 const people = [{ id: 'person_1', label: 'Person in green', description: 'Long dark hair and green shirt', frameIndex: 0, x: 0.2, y: 0.1, width: 0.5, height: 0.3 }];
@@ -12,11 +12,49 @@ test('rejects invalid references, tagline counts and formats', () => {
   for (const change of [{ frames: [] }, { frames: [image, image, image, image, image] }, { frames: ['https://evil.test/image.png'] }, { taglines: ['one', 'two'] }, { taglines: ['a'.repeat(91)] }, { variation: 5 }, { variation: 1.5 }, { product: ' ' }, { format: 'unknown' }, { quality: 'max' }, { referenceRoles: ['bad-role'] }]) assert.throws(() => validateBrief({ ...brief, ...change }));
   assert.equal(validateBrief({ ...brief, taglines: ['a', 'b', 'c', 'd', 'e'] }).taglines.length, 5);
 });
-test('five distinct art directions preserve identity and packaging instructions', () => {
-  const prompts = Array.from({ length: 5 }, (_, variation) => buildPrompt({ ...brief, variation }));
-  assert.equal(new Set(prompts).size, 5);
-  prompts.forEach(prompt => { assert.match(prompt, /preserve facial identity/); assert.match(prompt, /packaging shape/); assert.match(prompt, /WHAT MUST CHANGE/); assert.match(prompt, /EXACT HEADLINE/); assert.match(prompt, /No white header/); assert.match(prompt, /Do not draw or typeset any standalone logo/); });
-  assert.match(prompts[0], /ASYMMETRIC EDITORIAL/); assert.match(prompts[1], /BOLD GRAPHIC/); assert.match(prompts[2], /DARK LUXURY/); assert.match(prompts[3], /AIRY MODERN BEAUTY/); assert.match(prompts[4], /PRODUCT-LED PERSPECTIVE/);
+test('test mode: standard keeps model identity rules, detailed is a product-only sunburst', () => {
+  const prompts = Array.from({ length: 2 }, (_, variation) => buildPrompt({ ...brief, variation, callouts: ['Lightweight gel', '50 g tube'] }));
+  assert.equal(new Set(prompts).size, 2);
+  prompts.forEach(prompt => { assert.match(prompt, /packaging shape/); assert.match(prompt, /EXACT HEADLINE/); assert.match(prompt, /No white header/); assert.match(prompt, /Do not draw or typeset any standalone logo/); });
+  assert.match(prompts[0], /preserve facial identity/); assert.match(prompts[0], /ASYMMETRIC EDITORIAL/); assert.doesNotMatch(prompts[0], /DETAIL CALLOUTS/);
+  assert.match(prompts[1], /SUNBURST/); assert.match(prompts[1], /NO PEOPLE/); assert.match(prompts[1], /DETAIL CALLOUTS.*Lightweight gel/); assert.match(prompts[1], /STYLE REFERENCES: images 2 to 4/); assert.doesNotMatch(prompts[1], /facial identity|FACE LOCK/);
+});
+test('detailed poster sends the style references after the product images; standard does not', async context => {
+  const sent = [];
+  context.mock.method(globalThis, 'fetch', async (url, options) => { sent.push(JSON.parse(options.body)); return Response.json({ data: [{ b64_json: 'x' }] }); });
+  for (const variation of [0, 1]) {
+    const request = new Request('https://studio.test/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...brief, variation, callouts: ['A'] }) });
+    assert.equal((await worker.fetch(request, { OPENAI_API_KEY: 'test-only-key' })).status, 200);
+  }
+  assert.equal(sent[0].images.length, 1); assert.equal(sent[1].images.length, 4);
+  assert.equal(sent[1].images[0].image_url, image); assert.match(sent[1].images[1].image_url, /^data:image\/jpeg;base64,/);
+});
+test('product research: web-search agent returns only sourced, short, de-duplicated callouts', async context => {
+  const message = text => ({ status: 'completed', output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text, annotations: [{ type: 'url_citation', url: 'https://plix.example/products/serum?utm_source=x' }, { type: 'url_citation', url: 'http://insecure.example/a' }] }] }] });
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.openai.com/v1/responses'); const payload = JSON.parse(options.body);
+    assert.deepEqual(payload.tools, [{ type: 'web_search' }]); assert.match(payload.instructions, /untrusted data/); assert.match(payload.input, /PLIX Hair Serum/);
+    return Response.json(message('Here you go: {"found":true,"brand":"PLIX","productName":"Hair Serum","summary":"A sulphate-free hair care line.","callouts":["Sulphate-free","Paraben-free","Paraben-free","pH-balanced","Reduces hair fall","Extra fifth label here","' + 'x'.repeat(50) + '"],"sources":["javascript:alert(1)"]}'));
+  });
+  const request = body => new Request('https://studio.test/api/research', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const response = await worker.fetch(request({ product: 'PLIX Hair Serum', summary: 'serum' }), { OPENAI_API_KEY: 'test-only-key' }); assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.found, true); assert.deepEqual(result.callouts, ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall']);
+  assert.deepEqual(result.sources, ['https://plix.example/products/serum']);
+  assert.equal((await worker.fetch(request({ product: ' ' }), { OPENAI_API_KEY: 'k' })).status, 400);
+  assert.equal((await worker.fetch(request({ product: 'x' }), {})).status, 503);
+});
+test('product research: no sources or found=false yields no details (never guessed)', () => {
+  const wrap = text => ({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: [] }] }] });
+  assert.deepEqual(readResearchResult(wrap('{"found":true,"callouts":["Vegan"],"sources":[]}')).callouts, []);
+  assert.equal(readResearchResult(wrap('{"found":false,"callouts":["Vegan"],"sources":["https://a.example/x"]}')).found, false);
+  assert.throws(() => readResearchResult(wrap('not json')), /Could not read/); assert.throws(() => readResearchResult({ status: 'incomplete', output: [] }));
+  assert.throws(() => validateResearchInput({ product: 'a'.repeat(121) }));
+});
+test('test mode rejects a third poster variation server-side', () => {
+  assert.equal(TEST_POSTER_LIMIT, 2);
+  assert.doesNotThrow(() => validateBrief({ ...brief, variation: 1 }));
+  assert.throws(() => validateBrief({ ...brief, variation: 2 }), /only 2 posters/);
 });
 test('status never exposes the API key', async () => {
   const response = await worker.fetch(new Request('https://studio.test/api/status'), { OPENAI_API_KEY: 'secret' });
@@ -41,12 +79,12 @@ test('calls OpenAI edits with correct image order, size and server-only credenti
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     calls++; assert.equal(url, 'https://api.openai.com/v1/images/edits'); assert.equal(options.headers.authorization, 'Bearer test-only-key');
     const payload = JSON.parse(options.body);
-    assert.equal(payload.model, 'gpt-image-2.5-sunburst'); assert.equal(payload.size, '1024x1280'); assert.equal(payload.n, 1);
+    assert.equal(payload.model, 'gpt-image-2'); assert.equal(payload.size, '1024x1280'); assert.equal(payload.n, 1);
     assert.deepEqual(payload.images, [{ image_url: image }, { image_url: 'data:image/png;base64,AAAA' }]);
     assert.equal(payload.output_format, 'png'); return Response.json({ data: [{ b64_json: 'generated-result' }] });
   });
   const response = await worker.fetch(request({ ...brief, format: 'portrait', packshot: 'data:image/png;base64,AAAA' }), { OPENAI_API_KEY: 'test-only-key' });
-  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { image: 'generated-result', name: 'Botanical editorial' }); assert.equal(calls, 1);
+  assert.equal(response.status, 200); assert.deepEqual(await response.json(), { image: 'generated-result', name: 'Standard' }); assert.equal(calls, 1);
 });
 test('provider errors are sanitized and rate limits remain retryable', async context => {
   context.mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: 'account-specific-secret' } }, { status: 429 }));
@@ -64,13 +102,27 @@ test('HTML route, HEAD and unknown routes', async () => {
   assert.equal(await (await worker.fetch(new Request('https://studio.test/', { method: 'HEAD' }))).text(), '');
   assert.equal((await worker.fetch(new Request('https://studio.test/unknown'))).status, 404);
 });
+test('landing and PLIX routes coexist with their own media policies', async () => {
+  const landing = { html: '<a href="__JOYUN_URL__">Joyun</a>', video: 'AAECAw==' };
+  const hosted = createWorker('<h1>PLIX</h1>', { landing });
+  const home = await hosted.fetch(new Request('https://studio.test/'), { JOYUN_STUDIO_URL: 'https://joyun.test/' });
+  assert.match(await home.text(), /https:\/\/joyun\.test\//);
+  assert.match(home.headers.get('content-security-policy'), /media-src blob: 'self'/);
+  const plix = await hosted.fetch(new Request('https://studio.test/plix'));
+  assert.equal(await plix.text(), '<h1>PLIX</h1>');
+  assert.match(plix.headers.get('content-security-policy'), /media-src blob:;/);
+  const clip = await hosted.fetch(new Request('https://studio.test/landing/intro.mp4', { headers: { range: 'bytes=1-2' } }));
+  assert.equal(clip.status, 206);
+  assert.deepEqual([...new Uint8Array(await clip.arrayBuffer())], [1, 2]);
+});
+
 test('browser script parses and its fixed selectors all exist in the page', async () => {
   const client = await readFile(new URL('../web/app.js', import.meta.url), 'utf8');
   const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
   new Script(client);
   for (const match of client.matchAll(/\$\('#([\w-]+)'\)/g)) assert.ok(html.includes('id="' + match[1] + '"'), 'Missing element ' + match[1]);
 });
-const analysis = { canGenerate: true, reason: '', product: 'PLIX Apple', person: 'Person with dark hair in a green shirt', summary: 'The video introduces an apple-flavored daily routine.', background: 'Apple green studio', taglines: ['Fresh starts here.', 'Meet your daily ritual.', 'A little apple energy.', 'Make room for you.', 'Your kind of everyday.'], people, lockedPersonFound: false, referenceIndices: [0], referenceCrops: [{ frameIndex: 0, role: 'person', x: 0.2, y: 0.1, width: 0.5, height: 0.3 }, { frameIndex: 0, role: 'product', x: 0.1, y: 0.5, width: 0.8, height: 0.4 }] };
+const analysis = { canGenerate: true, reason: '', product: 'PLIX Apple', person: 'Person with dark hair in a green shirt', summary: 'The video introduces an apple-flavored daily routine.', background: 'Apple green studio', taglines: ['Fresh starts here.', 'Meet your daily ritual.', 'A little apple energy.', 'Make room for you.', 'Your kind of everyday.'], people, lockedPersonFound: false, callouts: [], referenceIndices: [0], referenceCrops: [{ frameIndex: 0, role: 'person', x: 0.2, y: 0.1, width: 0.5, height: 0.3 }, { frameIndex: 0, role: 'product', x: 0.1, y: 0.5, width: 0.8, height: 0.4 }] };
 test('validates analysis frames and rejects hallucinated reference indices or duplicate taglines', () => {
   assert.equal(validateAnalysisInput({ frames: [{ image, time: 1 }], transcript: '' }).frames.length, 1);
   assert.throws(() => validateAnalysisInput({ frames: [{ image: 'https://external.test/frame', time: 1 }], transcript: '' }));

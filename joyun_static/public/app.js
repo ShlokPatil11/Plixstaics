@@ -1144,6 +1144,9 @@ $('#generateButton').addEventListener('click', runGeneration);
 $('#backToSource').addEventListener('click', () => switchStep(1));
 $('#backToAnalysis').addEventListener('click', () => switchStep(2));
 $('#newProject').addEventListener('click', resetProject);
+document.querySelectorAll('[data-studio-dialog]').forEach(button => {
+  button.addEventListener('click', () => document.getElementById(button.dataset.studioDialog).showModal());
+});
 $('#regenerateAll').addEventListener('click', generateAll);
 el.copilotPrompt.addEventListener('input', refreshCopilot);
 el.copilotPrompt.addEventListener('keydown', event => {
