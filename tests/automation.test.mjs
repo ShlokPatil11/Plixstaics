@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 // Exercise browser orchestration with deterministic video, audio and canvas adapters.
 // Actual media decoding and visual quality still require a browser and real video.
-async function browserHarness({ analysisFails = false, audioFails = false, creativeNotes = '', referenceGroups = [], multiplePeople = false, faceMatchFails = false, analysisOverride = null } = {}) {
+async function browserHarness({ analysisFails = false, audioFails = false, creativeNotes = '', referenceGroups = [], multiplePeople = false, faceMatchFails = false, analysisOverride = null, idb = undefined, upload = true, researchOverride = null } = {}) {
   const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
   const source = await readFile(new URL('../web/app.js', import.meta.url), 'utf8');
   const calls = []; const drawnText = []; const logoDraws = []; const elements = new Map(); let blobId = 0;
@@ -49,28 +49,87 @@ async function browserHarness({ analysisFails = false, audioFails = false, creat
       const referenceUses = body.creativeReferences.map((ref, index) => ({ index, role: ref.name === 'logo.png' ? 'logo' : 'theme', guidance: '' }));
       return Response.json({ ...analysis, referenceUses, ...(tagline ? { requestedTagline: tagline, taglines: Array(5).fill(tagline) } : {}) });
     }
+    if (path === '/api/research') return researchOverride ? researchOverride() : Response.json({ found: true, summary: 'A sulphate-free hair care line.', callouts: ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall'], sources: ['https://plix.example/products/serum'] });
     return Response.json({ image: 'AAAA' });
   };
   class FakeImage { constructor() { this.naturalWidth = 720; this.naturalHeight = 1280; } async decode() {} }
   class FakeAudioContext { async decodeAudioData() { return { length: 100, numberOfChannels: 1, getChannelData: () => new Float32Array(100).fill(0.2) }; } }
-  runInNewContext(source, { document, window: { addEventListener() {} }, fetch, Image: FakeImage, OfflineAudioContext: FakeAudioContext, URL: { createObjectURL: () => 'blob:poster-' + ++blobId, revokeObjectURL() {} }, Blob, AbortSignal, setTimeout, clearTimeout, queueMicrotask });
-  await new Promise(resolve => setImmediate(resolve));
+  runInNewContext(source, { indexedDB: idb, document, window: { addEventListener() {} }, fetch, Image: FakeImage, OfflineAudioContext: FakeAudioContext, URL: { createObjectURL: () => 'blob:poster-' + ++blobId, revokeObjectURL() {} }, Blob, AbortSignal, setTimeout, clearTimeout, queueMicrotask });
+  await new Promise(resolve => setTimeout(resolve, idb ? 60 : 0)); // restore + connection check
   elements.get('#creative-notes').value = creativeNotes;
   for (const names of referenceGroups) await elements.get('#creative-references').onchange({ target: { files: names.map(name => ({ type: 'image/png', size: 100, name })) } });
   const file = { type: 'video/mp4', size: 1024, name: 'campaign.mp4', arrayBuffer: async () => new ArrayBuffer(10) };
-  await elements.get('#video-file').onchange({ target: { files: [file] } });
+  if (upload) await elements.get('#video-file').onchange({ target: { files: [file] } });
   return { elements, calls, drawnText, logoDraws, analysis };
 }
+// Minimal in-memory IndexedDB (open / get / put / delete) so the real save and restore code paths run.
+function fakeIndexedDB() {
+  const data = new Map();
+  const later = work => setImmediate(work);
+  return {
+    data,
+    open() {
+      const request = {};
+      later(() => {
+        request.result = { close() {}, createObjectStore() {}, transaction() {
+          const tx = {};
+          const done = () => later(() => tx.oncomplete?.());
+          tx.objectStore = () => ({
+            get(key) { const req = {}; later(() => { req.result = data.get(key); tx.oncomplete?.(); }); return req; },
+            put(value, key) { data.set(key, value); done(); return {}; },
+            delete(key) { data.delete(key); done(); return {}; },
+          });
+          return tx;
+        } };
+        request.onupgradeneeded?.(); request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+}
+test('a finished session is stored and restored after a reload (studio switch) without calling OpenAI', async () => {
+  const idb = fakeIndexedDB();
+  const first = await browserHarness({ idb });
+  assert.equal(first.elements.get('#result-count').textContent, '2 / 2 ready');
+  await new Promise(resolve => setTimeout(resolve, 1200)); // debounced autosave
+  const saved = idb.data.get('plix-session');
+  assert.ok(saved, 'session was stored'); assert.equal(saved.results.filter(Boolean).length, 2); assert.equal(saved.analysis.product, 'PLIX Apple');
+  const second = await browserHarness({ idb, upload: false });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(second.elements.get('#result-count').textContent, '2 / 2 ready');
+  assert.equal(second.elements.get('#product').value, 'PLIX Apple'); assert.equal(second.elements.get('#analysis-summary').hidden, false);
+  assert.equal(second.calls.filter(c => ['/api/analyze', '/api/generate', '/api/transcribe'].includes(c.path)).length, 0, 'restoring must not spend credits');
+  await second.elements.get('#video-file').onchange({ target: { files: [{ type: 'video/mp4', size: 1024, name: 'new.mp4', arrayBuffer: async () => new ArrayBuffer(10) }] } });
+});
+test('web research fills the poster details, which reach only the detailed poster', async () => {
+  const { elements, calls } = await browserHarness();
+  const lookup = JSON.parse(calls.find(c => c.path === '/api/research').options.body); assert.equal(lookup.product, 'PLIX Apple');
+  assert.equal(elements.get('#callouts').value, 'Sulphate-free\nParaben-free\npH-balanced\nReduces hair fall');
+  assert.match(elements.get('#research-note').textContent, /Sources: https:\/\/plix\.example/);
+  const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
+  generations.forEach(c => assert.deepEqual(c.callouts, ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall']));
+});
+test('an unverifiable or failed lookup leaves the details blank and never blocks the posters', async () => {
+  for (const researchOverride of [() => Response.json({ found: false, callouts: [], sources: [] }), () => Response.json({ error: 'Lookup failed.' }, { status: 502 })]) {
+    const { elements, calls } = await browserHarness({ researchOverride });
+    assert.equal(elements.get('#callouts').value, ''); assert.match(elements.get('#research-note').textContent, /Could not verify|unavailable/);
+    const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
+    assert.equal(generations.length, 2); generations.forEach(c => assert.deepEqual(c.callouts, []));
+  }
+});
 test('one video upload automatically transcribes, analyzes, selects references and produces five posters', async () => {
   const { elements, calls, drawnText, analysis } = await browserHarness();
   assert.equal(calls.filter(c => c.path === '/api/transcribe').length, 1);
   const analysisCall = calls.find(c => c.path === '/api/analyze'); const input = JSON.parse(analysisCall.options.body);
   assert.equal(input.frames.length, 10); assert.equal(input.transcript, 'This is the video narration.');
   const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
-  assert.equal(generations.length, 5); assert.deepEqual(generations.map(c => c.variation).sort(), [0, 1, 2, 3, 4]);
-  generations.forEach(c => { assert.equal(c.product, analysis.product); assert.equal(c.frames.length, 2); assert.deepEqual(c.referenceRoles, ['person', 'product']); assert.deepEqual(c.taglines, analysis.taglines); });
+  assert.equal(generations.length, 2); assert.deepEqual(generations.map(c => c.variation).sort(), [0, 1]);
+  generations.forEach(c => { assert.equal(c.product, analysis.product); assert.deepEqual(c.taglines, analysis.taglines); });
+  const standard = generations.find(c => c.variation === 0); const detailed = generations.find(c => c.variation === 1);
+  assert.equal(standard.frames.length, 2); assert.deepEqual(standard.referenceRoles, ['person', 'product']);
+  assert.equal(detailed.frames.length, 1); assert.deepEqual(detailed.referenceRoles, ['product']); assert.equal(detailed.faceLock, null);
   assert.equal(drawnText.length, 0, 'Complete generated posters must be exported without drawing text overlays');
-  assert.equal(elements.get('#result-count').textContent, '5 / 5 ready'); assert.equal(elements.get('#analysis-summary').hidden, false);
+  assert.equal(elements.get('#result-count').textContent, '2 / 2 ready'); assert.equal(elements.get('#analysis-summary').hidden, false);
 });
 test('an unclear video stops before any image charges', async () => {
   const { elements, calls } = await browserHarness({ analysisFails: true });
@@ -80,7 +139,7 @@ test('an unclear video stops before any image charges', async () => {
 });
 test('unavailable audio is disclosed while visual analysis completes automatically', async () => {
   const { elements, calls } = await browserHarness({ audioFails: true });
-  assert.equal(calls.filter(c => c.path === '/api/generate').length, 5);
+  assert.equal(calls.filter(c => c.path === '/api/generate').length, 2);
   assert.match(elements.get('#analysis-note').textContent, /Audio unavailable/);
   assert.equal(JSON.parse(calls.find(c => c.path === '/api/analyze').options.body).transcript, '');
 });
@@ -91,27 +150,27 @@ test('multiple uploads guide every variation and the detected logo is composited
   assert.equal(input.creativeNotes, notes);
   assert.deepEqual(input.creativeReferences.map(ref => ref.name), ['beach.png', 'palette.png', 'logo.png']);
   const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
-  assert.equal(generations.length, 5);
+  assert.equal(generations.length, 2);
   generations.forEach(brief => {
     assert.equal(brief.creativeNotes, notes); assert.deepEqual(brief.creativeReferences, input.creativeReferences);
     assert.deepEqual(brief.referenceUses.map(use => use.role), ['theme', 'theme', 'logo']);
-    assert.deepEqual(brief.taglines, Array(5).fill('Your daily glow')); assert.deepEqual(brief.referenceRoles, ['person', 'product']);
+    assert.deepEqual(brief.taglines, Array(5).fill('Your daily glow')); assert.deepEqual(brief.referenceRoles, brief.variation === 1 ? ['product'] : ['person', 'product']);
   });
   assert.equal(elements.get('#reference-count').textContent, '3 / 5 attached');
   assert.equal(elements.get('#reference-list').children[2].children[1].children[0].textContent, 'Logo');
-  assert.equal(logoDraws.filter(src => src === input.creativeReferences[2].image).length, 5);
+  assert.equal(logoDraws.filter(src => src === input.creativeReferences[2].image).length, 2);
 });
 test('changing chat after a batch re-analyzes only after confirmation and reuses the transcript', async () => {
   const { elements, calls } = await browserHarness();
   elements.get('#creative-notes').value = 'Use tagline "A new beginning" in a sunset theme.';
   await elements.get('#brief').onsubmit({ preventDefault() {} });
   assert.equal(elements.get('#replace-dialog').open, true);
-  assert.equal(calls.filter(c => c.path === '/api/generate').length, 5);
+  assert.equal(calls.filter(c => c.path === '/api/generate').length, 2);
   await elements.get('#confirm-replace').onclick();
   assert.equal(calls.filter(c => c.path === '/api/transcribe').length, 1);
   assert.equal(calls.filter(c => c.path === '/api/analyze').length, 2);
-  const secondBatch = calls.filter(c => c.path === '/api/generate').slice(5).map(c => JSON.parse(c.options.body));
-  assert.equal(secondBatch.length, 5); secondBatch.forEach(brief => assert.deepEqual(brief.taglines, Array(5).fill('A new beginning')));
+  const secondBatch = calls.filter(c => c.path === '/api/generate').slice(2).map(c => JSON.parse(c.options.body));
+  assert.equal(secondBatch.length, 2); secondBatch.forEach(brief => assert.deepEqual(brief.taglines, Array(5).fill('A new beginning')));
 });
 test('removing a reference affects the next batch only', async () => {
   const { elements, calls } = await browserHarness({ referenceGroups: [['beach.png', 'logo.png']] });
@@ -119,8 +178,8 @@ test('removing a reference affects the next batch only', async () => {
   assert.equal(elements.get('#reference-list').children.length, 1);
   assert.equal(calls.filter(c => c.path === '/api/analyze').length, 1);
   await elements.get('#brief').onsubmit({ preventDefault() {} }); await elements.get('#confirm-replace').onclick();
-  const latest = calls.filter(c => c.path === '/api/generate').slice(5).map(c => JSON.parse(c.options.body));
-  assert.equal(latest.length, 5);
+  const latest = calls.filter(c => c.path === '/api/generate').slice(2).map(c => JSON.parse(c.options.body));
+  assert.equal(latest.length, 2);
   latest.forEach(brief => assert.deepEqual(brief.creativeReferences.map(ref => ref.name), ['beach.png']));
 });
 test('multiple people pause generation with no default face and lock the chosen second person across all five posters', async () => {
@@ -131,8 +190,9 @@ test('multiple people pause generation with no default face and lock the chosen 
   elements.get('#face-options').children[1].onclick(); assert.equal(elements.get('#confirm-face').disabled, false);
   await elements.get('#confirm-face').onclick();
   const lockedAnalysis = JSON.parse(calls.filter(c => c.path === '/api/analyze')[1].options.body); assert.equal(lockedAnalysis.faceLock.id, 'person_2');
-  const posters = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body)); assert.equal(posters.length, 5);
-  posters.forEach(brief => { assert.equal(brief.faceLock.id, 'person_2'); assert.equal(brief.frames[0], lockedAnalysis.faceLock.image); assert.equal(brief.referenceRoles[0], 'person'); });
+  const posters = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body)); assert.equal(posters.length, 2);
+  posters.filter(brief => brief.variation === 0).forEach(brief => { assert.equal(brief.faceLock.id, 'person_2'); assert.equal(brief.frames[0], lockedAnalysis.faceLock.image); assert.equal(brief.referenceRoles[0], 'person'); });
+  posters.filter(brief => brief.variation === 1).forEach(brief => { assert.equal(brief.faceLock, null); assert.deepEqual(brief.referenceRoles, ['product']); });
   assert.equal(calls.filter(c => c.path === '/api/transcribe').length, 1);
 });
 test('an unmatched locked person produces no posters and never falls back to another face', async () => {
@@ -144,10 +204,10 @@ test('switching the locked person after a batch needs confirmation and applies t
   const { elements, calls } = await browserHarness({ multiplePeople: true });
   elements.get('#face-options').children[1].onclick(); await elements.get('#confirm-face').onclick();
   elements.get('#face-options').children[0].onclick(); await elements.get('#confirm-face').onclick();
-  assert.equal(elements.get('#replace-dialog').open, true); assert.equal(calls.filter(c => c.path === '/api/generate').length, 5);
+  assert.equal(elements.get('#replace-dialog').open, true); assert.equal(calls.filter(c => c.path === '/api/generate').length, 2);
   await elements.get('#confirm-replace').onclick();
-  const nextBatch = calls.filter(c => c.path === '/api/generate').slice(5).map(c => JSON.parse(c.options.body));
-  assert.equal(nextBatch.length, 5); nextBatch.forEach(brief => assert.equal(brief.faceLock.id, 'person_1'));
+  const nextBatch = calls.filter(c => c.path === '/api/generate').slice(2).map(c => JSON.parse(c.options.body));
+  assert.equal(nextBatch.length, 2); nextBatch.filter(brief => brief.variation === 0).forEach(brief => assert.equal(brief.faceLock.id, 'person_1'));
 });
 test('missing crop lists show a retry message instead of a JavaScript iterable error', async () => {
   const { elements, calls } = await browserHarness({ analysisOverride: { product: 'PLIX Apple', background: 'Green', taglines: ['a', 'b', 'c', 'd', 'e'], referenceIndices: [0], people: [] } });

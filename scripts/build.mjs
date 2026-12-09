@@ -2,7 +2,9 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { renderPage } from './render-page.mjs';
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [api, html] = await Promise.all([read('worker/api.js'), renderPage()]);
+const [rawApi, refs, html] = await Promise.all([read('worker/api.js'), read('worker/detail-refs.js'), renderPage()]);
+// The Worker ships as one file: inline the style-reference module instead of importing it.
+const api = refs.replace(/^export /gm, '') + rawApi.replace(/^import .*detail-refs\.js.*$/m, '');
 await mkdir(new URL('dist/server/', root), { recursive: true });
 await mkdir(new URL('dist/.openai/', root), { recursive: true });
 await writeFile(new URL('dist/server/index.js', root), api + '\nexport default createWorker(' + JSON.stringify(html) + ');\n');
