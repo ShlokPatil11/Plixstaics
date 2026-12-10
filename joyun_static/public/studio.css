@@ -98,9 +98,13 @@ body { margin: 0; background: var(--studio-bg); color: #191b1d; font-family: var
 .gen-status { color: #4d5057; }
 .gen-status.error { color: #a3223f; }
 .gen-preview { color: var(--studio-muted); }
+.gen-form input[type="number"] { width: 100%; min-width: 0; padding: 11px 12px; border: 1px solid var(--studio-line); border-radius: 11px; background: var(--studio-field); color: var(--studio-text); font: 400 14px var(--studio-font); }
+.auto-source { display: inline-block; margin-bottom: 12px; color: #432b59; font-size: 13px; }
 
 @media (max-width: 680px) {
   .studio-header { top: 8px; }
   .studio-main { padding-top: 18px; }
   .studio-main .dropzone { min-height: 165px; }
+  .mode-tabs { flex-wrap: wrap; }
+  .mode-tabs button { padding-inline: 11px; }
 }

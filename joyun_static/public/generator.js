@@ -2,19 +2,13 @@
 // Poster text comes from Product details, with a default call to action.
 // Shares fonts, session store and helpers with app.js (loaded before this file).
 (() => {
-  const VARIANTS = [
-    { id: 'model', name: 'AI model · wide angle' },
-    { id: 'product', name: 'Product only · top view' },
-    { id: 'application', name: 'Application · texture close-up' },
-    { id: 'before-after', name: 'Before & after · skin appearance' }
-  ];
+  const VARIANTS = STATIC_POSTER_VARIANTS;
   const RATIOS = ['1:1', '9:16'];
   function makeJobs(ratio) {
     const ratios = ratio === 'both' ? RATIOS : [ratio];
     return ratios.flatMap(format => VARIANTS.map(variant => ({ variant, ratio: format })));
   }
   const MAX_PHOTOS = 3;
-  const DEFAULT_CTA = 'Shop Now';
   const GEN_KEY = 'joyun-generator';
   const g = { photos: [], refPoster: null, copy: null, copyKey: '', jobs: makeJobs('1:1'), busy: false };
 
@@ -28,14 +22,13 @@
 
   // ── tabs ──────────────────────────────────────────────────────────────
   function showMode(mode) {
-    const gen = mode === 'gen';
-    ui.video.classList.toggle('hidden', gen);
-    ui.gen.classList.toggle('hidden', !gen);
-    ui.videoTab.setAttribute('aria-selected', String(!gen));
-    ui.genTab.setAttribute('aria-selected', String(gen));
+    for (const [key, tab, panel] of modes) {
+      tab.setAttribute('aria-selected', String(key === mode));
+      panel.classList.toggle('hidden', key !== mode);
+    }
   }
-  ui.videoTab.addEventListener('click', () => showMode('video'));
-  ui.genTab.addEventListener('click', () => showMode('gen'));
+  const modes = [['video', ui.videoTab, ui.video], ['gen', ui.genTab, ui.gen], ['auto', $('#modeAutoTab'), $('#autoMode')]];
+  for (const [mode, tab] of modes) tab.addEventListener('click', () => showMode(mode));
 
   function setStatus(text, error = false) {
     ui.status.textContent = text;
@@ -82,7 +75,7 @@
       job.error = item.error;
       if (!item.raw || !item.copy) return;
       try {
-        const composed = await composeStatic(item.raw, job, item.copy, item.product, item.protectedAreas, item.skinComparison);
+        const composed = await composeStaticPoster(item.raw, { ...item, ratio: job.ratio, variant: job.variant.id });
         job.result = {
           raw: item.raw, product: item.product, copy: item.copy, protectedAreas: item.protectedAreas,
           skinComparison: item.skinComparison, textureSource: item.textureSource, composed,
@@ -161,7 +154,7 @@
     const rows = [
       ['Tagline', c.headline + (c.headlineWritten ? ' (written by AI, none found in your text)' : '')],
       ['Support', c.support], ['Product detail', c.productDetail], ['Before', c.before], ['After', c.after],
-      ['Price', [c.originalPrice && `${c.originalPrice} (struck out)`, c.offerPrice].filter(Boolean).join(' → ')], ['Button', c.cta || DEFAULT_CTA]
+      ['Price', [c.originalPrice && `${c.originalPrice} (struck out)`, c.offerPrice].filter(Boolean).join(' → ')], ['Button', c.cta || DEFAULT_STATIC_CTA]
     ].filter(([, value]) => value);
     const title = document.createElement('p'); title.className = 'gen-copy-title'; title.textContent = 'Poster text';
     ui.copy.append(title);
@@ -171,24 +164,6 @@
       const v = document.createElement('span'); v.textContent = value;
       row.append(k, v); ui.copy.append(row);
     });
-  }
-
-  // ── typography lives in poster-text.js (shared with the video flow's product-only poster) ──
-  async function composeStatic(raw, job, copy, product, protectedAreas, skinComparison) {
-    const posterCopy = { ...copy, cta: copy.cta || DEFAULT_CTA };
-    const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = job.ratio === '9:16' ? 1920 : 1080;
-    const ctx = canvas.getContext('2d');
-    await ensureBrandFonts();
-    const image = await loadImage(raw);
-    if (protectedAreas === undefined && !skinComparison) {
-      drawCover(ctx, image, canvas.width, canvas.height);
-      drawPosterText(ctx, posterCopy, '', { variant: job.variant.id, product });
-    } else {
-      drawAdaptivePoster(ctx, image, posterCopy, job.variant.id, product, protectedAreas, skinComparison);
-    }
-    return canvas.toDataURL('image/png');
   }
 
   function posterMotion(composed, job, options) {
@@ -303,7 +278,10 @@ ${body.details}`;
         setStatus(`Generating ${variant.name.toLowerCase()} · ${ratio}… keep this page open.`);
         try {
           const result = await postJson('/api/static-generate', { ...body, variant: variant.id, ratio });
-          const composed = await composeStatic(result.image, job, g.copy, body.product, result.protectedAreas ?? null, result.skinComparison);
+          const composed = await composeStaticPoster(result.image, {
+            ratio, variant: variant.id, copy: g.copy, product: body.product,
+            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison
+          });
           if (job.result?.motion) job.result.motion.dataset.cancelled = 'true';
           const motion = posterMotion(composed, job);
           job.result = {
@@ -328,6 +306,7 @@ ${body.details}`;
   });
 
   if (location.hash === '#generator') showMode('gen');
+  if (location.hash === '#auto') showMode('auto');
   renderPhotos(); renderRef(); renderCards(); renderCopy(); updateCount();
   restore().catch(() => {});
 })();

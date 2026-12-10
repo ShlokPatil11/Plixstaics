@@ -4,12 +4,14 @@ const home = document.querySelector('#home');
 const title = document.querySelector('#home-title');
 const skip = document.querySelector('#skip-intro');
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const skipIntro = new URLSearchParams(window.location.search).get('skip-intro') === '1';
-const introKey = 'ai-studio-intro-seen';
-let seen = false;
-try { seen = sessionStorage.getItem(introKey) === 'yes'; } catch { /* Storage may be disabled. */ }
+const landingUrl = new URL(window.location.href);
+const skipIntro = landingUrl.searchParams.get('skip-intro') === '1';
+if (skipIntro) {
+  landingUrl.searchParams.delete('skip-intro');
+  window.history.replaceState(window.history.state, '', landingUrl);
+}
 
-if (!skipIntro && !seen && !reducedMotion.matches) {
+if (!skipIntro && !reducedMotion.matches) {
   let finished = false;
   let timer = setTimeout(finish, 9000);
   intro.hidden = false;
@@ -23,7 +25,6 @@ if (!skipIntro && !seen && !reducedMotion.matches) {
     intro.hidden = true;
     home.inert = false;
     document.removeEventListener('keydown', skipOnEscape);
-    try { sessionStorage.setItem(introKey, 'yes'); } catch { /* Storage may be disabled. */ }
     title.focus({ preventScroll: true });
   }
 

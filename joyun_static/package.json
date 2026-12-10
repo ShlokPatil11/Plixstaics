@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check catalog-texture.js && node --check public/app.js && node --check public/generator.js && node --check public/poster-text.js && node --check public/static-layout.js"
+    "check": "node --check server.js && node --check catalog-texture.js && node --check public/app.js && node --check public/generator.js && node --check public/auto-generator.js && node --check public/poster-text.js && node --check public/static-layout.js"
   },
   "engines": {
     "node": ">=20"

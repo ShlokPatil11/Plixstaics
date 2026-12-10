@@ -28,6 +28,7 @@
       <nav class="mode-tabs" role="tablist" aria-label="Joyun studio mode">
         <button type="button" role="tab" id="modeVideoTab" aria-selected="true" aria-controls="videoMode">Video → statics</button>
         <button type="button" role="tab" id="modeGenTab" aria-selected="false" aria-controls="generatorMode">Text → statics</button>
+        <button type="button" role="tab" id="modeAutoTab" aria-selected="false" aria-controls="autoMode">Auto Generate</button>
       </nav>
       <div class="workspace-actions">
         <span id="apiStatus" class="api-status" role="status"><i></i> Checking OpenAI</span>
@@ -156,6 +157,26 @@
         </div>
       </div>
     </section>
+    <section class="gen-shell hidden" id="autoMode" role="tabpanel" aria-labelledby="modeAutoTab">
+      <div class="gen-layout">
+        <form class="gen-form" id="autoForm">
+          <label>Joyun product
+            <select id="autoProduct" required disabled><option value="">Choose a product</option></select>
+          </label>
+          <div class="gen-row">
+            <label>Original price (₹) <input id="autoOriginal" type="number" min="0.01" max="999999.99" step="0.01" placeholder="Optional"></label>
+            <label>New price (₹) <input id="autoOffer" type="number" min="0.01" max="999999.99" step="0.01" required></label>
+          </div>
+          <button class="primary-button studio-button" id="autoGenerate" type="submit" disabled>Generate 4 posters</button>
+          <button class="secondary-button studio-button hidden" id="autoReload" type="button">Reload catalog</button>
+        </form>
+        <div class="gen-output">
+          <p class="gen-status" id="autoStatus" role="status">Choose a product to begin.</p>
+          <a class="auto-source hidden" id="autoSource" target="_blank" rel="noopener noreferrer">Joyun product ↗</a>
+          <div class="gen-results" id="autoResults"></div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <dialog class="studio-dialog" id="studio-about" aria-labelledby="studio-about-title">
@@ -175,5 +196,6 @@
   <script src="/app.js"></script>
   <script src="/static-layout.js"></script>
   <script src="/generator.js"></script>
+  <script src="/auto-generator.js"></script>
 </body>
 </html>

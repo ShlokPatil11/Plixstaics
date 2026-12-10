@@ -1,3 +1,28 @@
+const DEFAULT_STATIC_CTA = 'Shop Now';
+const STATIC_POSTER_VARIANTS = [
+  { id: 'model', name: 'AI model · wide angle' },
+  { id: 'product', name: 'Product only · top view' },
+  { id: 'application', name: 'Application · texture close-up' },
+  { id: 'before-after', name: 'Before & after · skin appearance' }
+];
+
+async function composeStaticPoster(raw, { ratio, variant, copy, product, protectedAreas, skinComparison }) {
+  const posterCopy = { ...copy, cta: copy.cta || DEFAULT_STATIC_CTA };
+  const canvas = document.createElement('canvas');
+  canvas.width = 1080;
+  canvas.height = ratio === '9:16' ? 1920 : 1080;
+  const ctx = canvas.getContext('2d');
+  await ensureBrandFonts();
+  const image = await loadImage(raw);
+  if (protectedAreas === undefined && !skinComparison) {
+    drawCover(ctx, image, canvas.width, canvas.height);
+    drawPosterText(ctx, posterCopy, '', { variant, product });
+  } else {
+    drawAdaptivePoster(ctx, image, posterCopy, variant, product, protectedAreas, skinComparison);
+  }
+  return canvas.toDataURL('image/png');
+}
+
 // Keep the existing canvas typography and move its individual blocks around the artwork.
 function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, skinComparison = false) {
   const { width, height } = ctx.canvas;
