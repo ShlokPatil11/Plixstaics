@@ -19,10 +19,11 @@ export async function checkPosterExporter() {
   await verified;
 }
 
-export async function exportPosterClip(source) {
+export async function exportPosterClip(source, { format = 'mp4' } = {}) {
+  const gif = format === 'gif';
   const folder = await mkdtemp(join(tmpdir(), 'poster-clip-'));
   const input = join(folder, 'source.mp4');
-  const output = join(folder, 'export.mp4');
+  const output = join(folder, gif ? 'export.gif' : 'export.mp4');
   let bytes = 0;
   const limit = new Transform({
     transform(chunk, encoding, callback) {
@@ -37,10 +38,16 @@ export async function exportPosterClip(source) {
       '-nostdin', '-hide_banner', '-loglevel', 'error',
       '-protocol_whitelist', 'file', '-f', 'mov', '-i', input,
       '-map', '0:v:0', '-an', '-t', '5',
-      '-vf', "scale=w='if(gte(iw,ih),-2,480)':h='if(gte(iw,ih),480,-2)'",
-      '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-maxrate', '3M', '-bufsize', '3M',
-      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', output
-    ], commandOptions).catch(() => { throw new Error('FFmpeg could not finish the silent 480p export.'); });
+      ...(gif ? [
+        '-filter_complex_threads', '1',
+        '-vf', 'fps=10,scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos,tpad=stop_mode=clone:stop_duration=5,trim=duration=5,split[frames][colors];[colors]palettegen[palette];[frames][palette]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle',
+        '-loop', '0'
+      ] : [
+        '-vf', "scale=w='if(gte(iw,ih),-2,480)':h='if(gte(iw,ih),480,-2)'",
+        '-c:v', 'libx264', '-preset', 'fast', '-crf', '20', '-maxrate', '3M', '-bufsize', '3M',
+        '-pix_fmt', 'yuv420p', '-movflags', '+faststart'
+      ]), output
+    ], commandOptions).catch(() => { throw new Error(gif ? 'FFmpeg could not finish the GIF export.' : 'FFmpeg could not finish the silent 480p export.'); });
     return await readFile(output);
   } finally {
     await Promise.all([rm(input, { force: true }), rm(output, { force: true })]);

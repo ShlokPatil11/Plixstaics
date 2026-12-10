@@ -6,7 +6,7 @@ const STATIC_POSTER_VARIANTS = [
   { id: 'before-after', name: 'Before & after · skin appearance' }
 ];
 
-async function composeStaticPoster(raw, { ratio, variant, copy, product, protectedAreas, skinComparison }) {
+async function composeStaticPoster(raw, { ratio, variant, copy, product, protectedAreas, skinComparison, layoutCopy, fullBleed = false }) {
   const posterCopy = { ...copy, cta: copy.cta || DEFAULT_STATIC_CTA };
   const canvas = document.createElement('canvas');
   canvas.width = 1080;
@@ -14,31 +14,39 @@ async function composeStaticPoster(raw, { ratio, variant, copy, product, protect
   const ctx = canvas.getContext('2d');
   await ensureBrandFonts();
   const image = await loadImage(raw);
-  if (protectedAreas === undefined && !skinComparison) {
+  if (fullBleed || (protectedAreas === undefined && !skinComparison && !layoutCopy)) {
     drawCover(ctx, image, canvas.width, canvas.height);
-    drawPosterText(ctx, posterCopy, '', { variant, product });
+    drawPosterText(ctx, posterCopy, '', { variant, product, skinComparison, compact: fullBleed });
   } else {
-    drawAdaptivePoster(ctx, image, posterCopy, variant, product, protectedAreas, skinComparison);
+    const original = layoutCopy ? { ...layoutCopy, cta: layoutCopy.cta || DEFAULT_STATIC_CTA } : posterCopy;
+    drawAdaptivePoster(ctx, image, original, variant, product, protectedAreas, skinComparison, layoutCopy ? posterCopy : null);
   }
   return canvas.toDataURL('image/png');
 }
 
 // Keep the existing canvas typography and move its individual blocks around the artwork.
-function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, skinComparison = false) {
+function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, skinComparison = false, captionCopy = null) {
   const { width, height } = ctx.canvas;
   const overlay = document.createElement('canvas');
   overlay.width = width; overlay.height = height;
   const layerContext = overlay.getContext('2d', { willReadFrequently: true });
   const layers = [];
+  let replacement;
+  let captionY;
 
   if (skinComparison) drawComparisonArtwork(ctx, image);
   else drawCover(ctx, image, width, height);
-  const collectCopy = comparisonGradient => drawPosterText(layerContext, copy, '', {
+  const collectCopy = (comparisonGradient, source = copy, headlineOnly = false) => drawPosterText(layerContext, source, '', {
     variant, product, toneContext: ctx, skinComparison, comparisonGradient,
+    captionStartsAt(y) { captionY = y; },
     capture(name) {
+      if (headlineOnly && name !== 'headline') {
+        layerContext.clearRect(0, 0, width, height);
+        return;
+      }
       const pixels = layerContext.getImageData(0, 0, width, height);
       let left = width, top = height, right = 0, bottom = 0;
-      for (let y = 0; y < height; y++) {
+      for (let y = headlineOnly ? captionY : 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           if (!pixels.data[(y * width + x) * 4 + 3]) continue;
           left = Math.min(left, x); right = Math.max(right, x + 1);
@@ -49,14 +57,33 @@ function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, 
       const bitmap = document.createElement('canvas');
       bitmap.width = right - left; bitmap.height = bottom - top;
       bitmap.getContext('2d').drawImage(overlay, left, top, bitmap.width, bitmap.height, 0, 0, bitmap.width, bitmap.height);
-      layers.push({ name, bitmap, x: left, y: top, width: bitmap.width, height: bitmap.height });
+      const layer = { name, bitmap, x: left, y: top, width: bitmap.width, height: bitmap.height,
+        fixedTop: name === 'headline' ? Math.max(0, Math.min(captionY - top, bitmap.height)) : 0 };
+      if (headlineOnly) replacement = layer;
+      else layers.push(layer);
       layerContext.clearRect(0, 0, width, height);
     }
   });
+  // Fit replacement text into the original destination so artwork, prices and other layers keep their layout.
+  const paintLayer = (layer, x, y, w = layer.width, h = layer.height) => {
+    if (!replacement || layer.name !== 'headline') {
+      ctx.drawImage(layer.bitmap, x, y, w, h);
+      return;
+    }
+    const fixedHeight = h * layer.fixedTop / layer.height;
+    if (fixedHeight) ctx.drawImage(layer.bitmap, 0, 0, layer.width, layer.fixedTop, x, y, w, fixedHeight);
+    const available = h - fixedHeight;
+    if (available <= 0) return;
+    const scale = Math.min(1, w / replacement.width, available / replacement.height);
+    const textWidth = replacement.width * scale;
+    const textHeight = replacement.height * scale;
+    ctx.drawImage(replacement.bitmap, x + (w - textWidth) / 2, y + fixedHeight + (available - textHeight) / 2, textWidth, textHeight);
+  };
   collectCopy(skinComparison);
   if (!layers.length) return;
   if (skinComparison) {
-    placeComparisonCopy(ctx, layers);
+    if (captionCopy) collectCopy(true, captionCopy, true);
+    placeComparisonCopy(ctx, layers, paintLayer);
     return;
   }
 
@@ -71,7 +98,8 @@ function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, 
   }));
   const placements = obstacles?.length && placePosterCopy(layers, obstacles, width, height);
   if (placements) {
-    placements.forEach(({ bitmap, x, y, width: w, height: h }) => ctx.drawImage(bitmap, x, y, w, h));
+    if (captionCopy) collectCopy(false, captionCopy, true);
+    placements.forEach(({ x, y, width: w, height: h }, index) => paintLayer(layers[index], x, y, w, h));
     return;
   }
 
@@ -80,7 +108,8 @@ function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, 
     layers.length = 0;
     collectCopy(true);
   }
-  drawPosterInAvailableSpace(ctx, image, layers, comparison);
+  if (captionCopy) collectCopy(comparison, captionCopy, true);
+  drawPosterInAvailableSpace(ctx, image, layers, comparison, paintLayer);
 }
 
 function placePosterCopy(layers, obstacles, width, height) {
@@ -118,7 +147,7 @@ function placePosterCopy(layers, obstacles, width, height) {
   return placements;
 }
 
-function drawPosterInAvailableSpace(ctx, image, layers, comparisonGradient = false) {
+function drawPosterInAvailableSpace(ctx, image, layers, comparisonGradient, paintLayer) {
   const { width, height } = ctx.canvas;
   if (comparisonGradient) {
     paintComparisonGradient(ctx);
@@ -136,16 +165,15 @@ function drawPosterInAvailableSpace(ctx, image, layers, comparisonGradient = fal
   const headline = layers.find(layer => layer.name === 'headline');
   const comparison = layers.filter(layer => layer.name === 'before' || layer.name === 'after');
   const footer = layers.filter(layer => layer.name === 'disclosure' || layer.name === 'offer');
-  const paste = (layer, x, y) => ctx.drawImage(layer.bitmap, x, y);
   let top = 16;
   if (headline) {
-    paste(headline, (width - headline.width) / 2, top);
+    paintLayer(headline, (width - headline.width) / 2, top);
     top += headline.height + 12;
   }
   if (comparison.length) {
     for (const layer of comparison) {
       const center = layer.name === 'before' ? width / 4 : width * 3 / 4;
-      paste(layer, center - layer.width / 2, top);
+      paintLayer(layer, center - layer.width / 2, top);
     }
     top += Math.max(...comparison.map(layer => layer.height)) + 12;
   }
@@ -156,7 +184,7 @@ function drawPosterInAvailableSpace(ctx, image, layers, comparisonGradient = fal
   const w = image.width * scale, h = image.height * scale;
   ctx.drawImage(image, (width - w) / 2, top + (artworkHeight - h) / 2, w, h);
   for (const layer of footer) {
-    paste(layer, layer.name === 'offer' ? layer.x : (width - layer.width) / 2, footerY);
+    paintLayer(layer, layer.name === 'offer' ? layer.x : (width - layer.width) / 2, footerY);
     footerY += layer.height + 12;
   }
 }
@@ -186,7 +214,7 @@ function drawComparisonArtwork(ctx, image) {
     sourceWidth, sourceHeight, 0, header, width, artworkHeight);
 }
 
-function placeComparisonCopy(ctx, layers) {
+function placeComparisonCopy(ctx, layers, paintLayer) {
   const { width, height } = ctx.canvas;
   const { header, footer } = window.JOYUN_BRAND_SYSTEM.comparisonLayout;
   const center = width / 2;
@@ -202,6 +230,6 @@ function placeComparisonCopy(ctx, layers) {
     const box = positions[layer.name];
     const scale = Math.min(1, box.width / layer.width, box.height / layer.height);
     const w = layer.width * scale, h = layer.height * scale;
-    ctx.drawImage(layer.bitmap, box.x - w / 2, box.y + (box.height - h) / 2, w, h);
+    paintLayer(layer, box.x - w / 2, box.y + (box.height - h) / 2, w, h);
   }
 }

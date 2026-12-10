@@ -200,7 +200,7 @@ export function createAnimationRoutes(workflowId, origin) {
 
   return async function handleAnimation(request, response) {
     const url = new URL(request.url, origin);
-    const route = /^\/api\/animations(?:\/([a-f0-9-]+)(\/video)?)?$/.exec(url.pathname);
+    const route = /^\/api\/animations(?:\/([a-f0-9-]+)(\/(?:video|gif))?)?$/.exec(url.pathname);
     if (url.pathname === '/api/animations/client.js' && request.method === 'GET') {
       response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
       response.end(workflowId ? client : '');
@@ -214,7 +214,7 @@ export function createAnimationRoutes(workflowId, origin) {
       sendJson(response, 403, { error: 'Open this studio locally to animate posters.' });
       return true;
     }
-    const [, id, videoRoute] = route;
+    const [, id, mediaRoute] = route;
     try {
       if (!workflowId) {
         sendJson(response, 503, { error: 'A LemonPeel canvas is not configured for this studio.' });
@@ -243,9 +243,14 @@ export function createAnimationRoutes(workflowId, origin) {
         const job = jobs.get(id);
         if (!job) {
           sendJson(response, 404, { error: 'Animation job expired. Prepare it again from the poster.' });
-        } else if (videoRoute && request.method === 'GET' && job.video) {
+        } else if (mediaRoute === '/gif' && request.method === 'GET' && job.video) {
+          job.gifExport ??= exportPosterClip(Readable.from([job.video]), { format: 'gif' }).finally(() => { job.gifExport = null; });
+          const gif = await job.gifExport;
+          response.writeHead(200, { 'content-type': 'image/gif', 'content-length': gif.length, 'cache-control': 'private, max-age=300' });
+          response.end(gif);
+        } else if (mediaRoute === '/video' && request.method === 'GET' && job.video) {
           sendPosterClip(request, response, job.video);
-        } else if (!videoRoute && request.method === 'POST' && request.headers['content-type'] === 'application/json') {
+        } else if (!mediaRoute && request.method === 'POST' && request.headers['content-type'] === 'application/json') {
           if (job.phase === 'approval') {
             job.phase = 'running';
             job.refresh = call('run_node', { node_id: job.nodeId, confirmed: true }).catch(error => {
@@ -254,7 +259,7 @@ export function createAnimationRoutes(workflowId, origin) {
             }).finally(() => { job.refresh = null; });
           }
           sendJson(response, 202, publicJob(job));
-        } else if (!videoRoute && request.method === 'GET') {
+        } else if (!mediaRoute && request.method === 'GET') {
           if (job.phase === 'running' && !job.refresh) {
             job.refresh = refresh(job).finally(() => { job.refresh = null; });
             await job.refresh;

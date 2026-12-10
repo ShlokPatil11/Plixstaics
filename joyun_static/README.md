@@ -52,6 +52,8 @@ For Joyun Application posters, use the product name from the Joyun catalog, incl
 
 Select a product from the Joyun catalog and confirm the editable sale price and optional crossed-out original price. **Generate 4 posters** makes the same four square variants as Text → Statics. All four use the official packshot, one freshly written caption, the selected prices, and **Shop Now**. The product-only and application posters also use the official formula close-up when available. Each generation uses OpenAI credits.
 
+**Let Joyobot write captions** suggests four headline and supporting-text options from the official product references. If the selected product already has posters in the current session, **Apply caption to existing posters** keeps the artwork, prices, and CTA and replaces the caption locally. Otherwise, **Generate 4 posters with this caption** uses the standard Auto Generate artwork workflow. Caption suggestions use a text and image analysis call.
+
 ## Notes
 
 - Image generation has per-image API cost. Images are generated sequentially.

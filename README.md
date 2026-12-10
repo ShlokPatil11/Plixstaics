@@ -16,8 +16,8 @@ When analysis detects multiple distinct people, generation pauses at **Who shoul
 
 Requires Node.js 22 or newer. No dependencies to install.
 
-1. Copy `.env.example` to `.env`.
-2. Set `OPENAI_API_KEY` in `.env` using your editor. Do not commit the key.
+1. If `joyun_static/.env` does not exist, copy `joyun_static/.env.example` to it.
+2. Set `OPENAI_API_KEY` in `joyun_static/.env`. PLIX and Joyun share this file. Terminal variables and settings in an optional root `.env` can override PLIX's configuration.
 3. Run `npm run dev` and open `http://127.0.0.1:3000` for the studio home. PLIX is also available directly at `/plix`.
 4. Run `npm start` in `joyun_static` to enable the Joyun card. It opens `http://127.0.0.1:4173/` by default. Set `JOYUN_STUDIO_URL` on the landing server to link to a different Joyun deployment.
 
@@ -25,7 +25,7 @@ The header links to the separate Joyun studio at `http://127.0.0.1:4173/` when t
 
 Without a key, video upload, frame selection and the creative brief still work. Generation stays disabled until configuration is present. Restart the local server after changing `.env`, then click **Check**.
 
-For local poster animation, connect the LemonPeel MCP server in the Codex CLI, install FFmpeg on PATH, then set `LEMONPEEL_CANVAS_ID` in `.env` to the LemonPeel workflow ID. Each finished poster is uploaded to that canvas for a five-second Hailuo 3 estimate. Approve the quoted credits on the poster card. LemonPeel renders at 768p, and the studio exports a silent 480p MP4 with a looping preview.
+For local poster animation, connect the LemonPeel MCP server in the Codex CLI, install FFmpeg on PATH, then set `LEMONPEEL_CANVAS_ID` in `joyun_static/.env` to share the workflow across both studios. Each finished poster is uploaded to that canvas for a five-second Hailuo 3 estimate. Approve the quoted credits on the poster card. LemonPeel renders at 768p, and PLIX exports a silent 480p MP4 with a looping preview.
 
 ## Workflow
 

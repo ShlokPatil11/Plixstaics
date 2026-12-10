@@ -41,14 +41,14 @@ function matchProduct(products, name) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-function officialImageUrl(src) {
+function officialImageUrl(src, width = 1080) {
   if (typeof src !== 'string' || !URL.canParse(src, CATALOG_ORIGIN)) return null;
   const url = new URL(src, CATALOG_ORIGIN);
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
   const official = (url.origin === CATALOG_ORIGIN && url.pathname.startsWith('/cdn/shop/files/'))
     || (url.hostname === 'cdn.shopify.com' && url.pathname.startsWith(SHOPIFY_FILES));
   if (!official) return null;
-  url.searchParams.set('width', '1080');
+  url.searchParams.set('width', String(width));
   return url;
 }
 
@@ -127,19 +127,35 @@ async function listCatalogProducts() {
   return (await loadCollection('all-products')).map(catalogSummary).sort((a, b) => a.title.localeCompare(b.title));
 }
 
-async function loadCatalogProduct(handle) {
+async function loadCatalogProduct(handle, { includeEvidence = false } = {}) {
   const match = (await loadCollection('all-products')).find(product => product.handle === handle);
   if (!match) return null;
   const productUrl = `${CATALOG_ORIGIN}/products/${handle}`;
   const details = await readProduct(productUrl).catch(() => null);
   const mainImage = officialImageUrl(details?.image?.src) || officialImageUrl(match.images?.[0]?.src);
-  const [packshot, texture] = await Promise.all([downloadImage(mainImage), downloadTexture(details || match, productUrl)]);
+  const [packshot, texture, evidence] = await Promise.all([
+    downloadImage(mainImage), downloadTexture(details || match, productUrl),
+    includeEvidence ? downloadProductEvidence(details?.images || []) : []
+  ]);
   const description = String(details?.body_html || match.body_html || '')
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&(?:amp|nbsp|quot|lt|gt|#39);/gi, ' ')
     .replace(/\s+/g, ' ').trim().slice(0, 1800);
-  return { ...catalogSummary(match), packshot, texture, description, productUrl };
+  return { ...catalogSummary(match), packshot, texture, description, productUrl, type: match.product_type || '', evidence };
+}
+
+async function downloadProductEvidence(images) {
+  const labels = [
+    ['Ingredients', /\b(?:ingredient breakdown|key ingredients and skin benefits|product details and key ingredients)\b/i],
+    ['How to use', /\b(?:how to use|application steps|directions for use)\b/i]
+  ];
+  const evidence = await Promise.all(labels.map(async ([label, pattern]) => {
+    const media = images.find(image => pattern.test(image.alt || '') && officialImageUrl(image.src, 768));
+    const image = await downloadImage(officialImageUrl(media?.src, 768));
+    return image ? { label, image } : null;
+  }));
+  return evidence.filter(Boolean);
 }
 
 module.exports = { findCatalogTexture, listCatalogProducts, loadCatalogProduct };

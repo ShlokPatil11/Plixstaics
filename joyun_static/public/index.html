@@ -168,9 +168,21 @@
             <label>New price (₹) <input id="autoOffer" type="number" min="0.01" max="999999.99" step="0.01" required></label>
           </div>
           <button class="primary-button studio-button" id="autoGenerate" type="submit" disabled>Generate 4 posters</button>
+          <button class="secondary-button studio-button" id="joyobotAnalyze" type="button" disabled>Let Joyobot write captions</button>
+          <p class="joyobot-feedback" id="joyobotStatus" role="status"></p>
           <button class="secondary-button studio-button hidden" id="autoReload" type="button">Reload catalog</button>
         </form>
         <div class="gen-output">
+          <section class="joyobot-plan hidden" id="joyobotPlan" aria-labelledby="joyobotPlanTitle">
+            <h2 id="joyobotPlanTitle" tabindex="-1">Joyobot captions</h2>
+            <div class="joyobot-findings" id="joyobotFindings"></div>
+            <a class="joyobot-catalog" id="joyobotCatalog" target="_blank" rel="noopener noreferrer">Official product references ↗</a>
+            <fieldset class="joyobot-choices">
+              <legend>Choose your poster text</legend>
+              <div class="joyobot-options" id="joyobotOptions"></div>
+            </fieldset>
+            <button class="primary-button studio-button" id="joyobotGenerate" type="submit" form="autoForm" formnovalidate disabled>Generate 4 posters with this caption</button>
+          </section>
           <p class="gen-status" id="autoStatus" role="status">Choose a product to begin.</p>
           <a class="auto-source hidden" id="autoSource" target="_blank" rel="noopener noreferrer">Joyun product ↗</a>
           <div class="gen-results" id="autoResults"></div>

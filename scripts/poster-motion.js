@@ -8,14 +8,15 @@
     return data;
   }
 
-  window.PosterMotion = function posterMotion(poster, name, { prepareAutomatically = true } = {}) {
+  window.PosterMotion = function posterMotion(poster, name, { prepareAutomatically = true, format = 'mp4' } = {}) {
+    const gif = format === 'gif';
     const panel = document.createElement('section');
     panel.className = 'poster-motion';
     panel.setAttribute('aria-label', 'Poster animation');
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
     const details = document.createElement('small');
-    details.textContent = '768p generation · Silent 480p MP4 export · Safety checker on';
+    details.textContent = gif ? '768p generation · Looping 480px GIF export · Safety checker on' : '768p generation · Silent 480p MP4 export · Safety checker on';
     details.hidden = true;
     const action = document.createElement('button');
     action.type = 'button';
@@ -47,9 +48,9 @@
         video.autoplay = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         video.preload = 'metadata';
         const download = document.createElement('a');
-        download.href = src;
-        download.download = name + '-animation.mp4';
-        download.textContent = 'Download MP4';
+        download.href = gif ? api + '/' + job.id + '/gif' : src;
+        download.download = name + '-animation.' + format;
+        download.textContent = gif ? 'Download GIF' : 'Download MP4';
         status.textContent = 'Poster animation';
         panel.append(video, download);
       } else if (job.phase === 'failed') {
@@ -107,7 +108,7 @@
       prepare();
     } else {
       status.textContent = 'Check the LemonPeel credit estimate before animating.';
-      action.textContent = 'Set up animation';
+      action.textContent = gif ? 'Animate to GIF · 5 sec' : 'Set up animation';
       action.onclick = prepare;
       action.hidden = false;
     }

@@ -27,7 +27,7 @@ function posterHeadlineParts(headline, emphasis = '') {
 
 // Draws brand line, headline, support line, optional Before/After panel and the price + button bar.
 // copy: { headline, emphasis?, support?, before?, after?, originalPrice?, offerPrice?, cta? }
-function drawPosterText(ctx, copy, brand, { variant, product, capture, toneContext = ctx, skinComparison = false, comparisonGradient = false } = {}) {
+function drawPosterText(ctx, copy, brand, { variant, product, capture, captionStartsAt, toneContext = ctx, skinComparison = false, comparisonGradient = false, compact = false } = {}) {
   const colors = window.JOYUN_BRAND_SYSTEM.colors;
   const height = ctx.canvas.height;
   const model = variant === 'model';
@@ -42,7 +42,7 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, toneConte
       ? { main: POSTER_INK, accent: '#D072F7' }
       : { main: '#FFFFFF', accent: '#FDF179' };
   function drawHeading(text, y, color, width, size) {
-    if (model) {
+    if (model || compact) {
       // Keep the contrast edge with the text when adaptive layout moves it over different artwork.
       ctx.save();
       ctx.strokeStyle = POSTER_INK;
@@ -63,25 +63,31 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, toneConte
     y += 44;
   } else y += 14;
 
-  if (product && (application || comparison)) {
+  if (!compact && product && (application || comparison)) {
     const size = posterFit(ctx, product, 30, 20, 900, 700, POSTER_MONTSERRAT);
     ctx.fillStyle = top.main; ctx.fillText(product, 540, y, 900); y += size + 14;
   }
 
-  // headline: lead (smaller) + focus (large)
+  captionStartsAt?.(Math.floor(y));
   if (copy?.headline) {
-    const parts = posterHeadlineParts(copy.headline, copy.emphasis || '');
-    if (parts.lead) {
-      const size = posterFit(ctx, parts.lead, 52, 26, 900, 700, POSTER_BRICOLAGE);
-      drawHeading(parts.lead, y, top.main, model ? 900 : undefined, size); y += size * 1.08;
-    }
-    if (parts.focus) {
-      const size = posterFit(ctx, parts.focus, 112, 40, 940, 800, POSTER_BRICOLAGE);
-      drawHeading(parts.focus, y, top.accent, model ? 940 : undefined, size); y += size * 1.0;
+    if (compact) {
+      const headline = copy.headline.replace(/\s+/g, ' ').trim();
+      const size = posterFit(ctx, headline, 62, 30, 940, 800, POSTER_BRICOLAGE);
+      drawHeading(headline, y, colors.core.white, 940, size);
+    } else {
+      const parts = posterHeadlineParts(copy.headline, copy.emphasis || '');
+      if (parts.lead) {
+        const size = posterFit(ctx, parts.lead, 52, 26, 900, 700, POSTER_BRICOLAGE);
+        drawHeading(parts.lead, y, top.main, model ? 900 : undefined, size); y += size * 1.08;
+      }
+      if (parts.focus) {
+        const size = posterFit(ctx, parts.focus, 112, 40, 940, 800, POSTER_BRICOLAGE);
+        drawHeading(parts.focus, y, top.accent, model ? 940 : undefined, size); y += size * 1.0;
+      }
     }
   }
   const support = ((application || comparison) && copy?.productDetail) || copy?.support;
-  if (support) {
+  if (!compact && support) {
     const size = posterFit(ctx, support, 25, 16, 880, 500, POSTER_MONTSERRAT);
     drawHeading(support, y + 10, top.main, 880, size); y += size + 22;
   }
@@ -110,17 +116,19 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, toneConte
   capture?.('headline');
 
   if (comparison) {
-    const labelY = Math.round(height * 0.36);
+    const labelY = Math.round(height * (compact ? 0.75 : 0.36));
+    const labelWidth = compact ? 120 : 310;
     ctx.textAlign = 'center'; ctx.fillStyle = POSTER_INK;
     ctx.font = `700 22px ${POSTER_MONTSERRAT}`;
-    posterPill(ctx, 115, labelY, 310, 44, colors.secondary.mauveMist);
+    posterPill(ctx, 270 - labelWidth / 2, labelY, labelWidth, 44, colors.secondary.mauveMist);
     ctx.fillStyle = POSTER_INK; ctx.fillText(skinComparison ? 'Before' : 'Before application', 270, labelY + 9);
     capture?.('before');
-    posterPill(ctx, 655, labelY, 310, 44, colors.core.superglow);
+    posterPill(ctx, 810 - labelWidth / 2, labelY, labelWidth, 44, colors.core.superglow);
     ctx.fillStyle = POSTER_INK; ctx.fillText(skinComparison ? 'After' : 'After application', 810, labelY + 9);
     capture?.('after');
-    const noteY = Math.round(height * 0.81);
-    posterPill(ctx, 330, noteY, 420, 38, colors.core.white);
+    const noteY = compact ? height - 170 : Math.round(height * 0.81);
+    const noteWidth = compact ? 278 : 420;
+    posterPill(ctx, 540 - noteWidth / 2, noteY, noteWidth, 38, colors.core.white);
     ctx.fillStyle = POSTER_INK; ctx.font = `600 20px ${POSTER_MONTSERRAT}`;
     ctx.fillText(skinComparison ? 'AI-generated illustration' : 'AI illustration of cosmetic finish', 540, noteY + 7);
     capture?.('disclosure');

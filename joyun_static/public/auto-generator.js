@@ -2,14 +2,20 @@
   const ui = {
     tab: $('#modeAutoTab'), panel: $('#autoMode'), form: $('#autoForm'), product: $('#autoProduct'),
     original: $('#autoOriginal'), offer: $('#autoOffer'), generate: $('#autoGenerate'), reload: $('#autoReload'),
-    status: $('#autoStatus'), results: $('#autoResults'), source: $('#autoSource')
+    status: $('#autoStatus'), results: $('#autoResults'), source: $('#autoSource'),
+    analyze: $('#joyobotAnalyze'), feedback: $('#joyobotStatus'), plan: $('#joyobotPlan'),
+    findings: $('#joyobotFindings'), catalog: $('#joyobotCatalog'), options: $('#joyobotOptions'),
+    generateDirected: $('#joyobotGenerate')
   };
   let products;
   let loading = false;
   let generating = false;
+  let planning = false;
+  let plan;
   let batch;
   let jobs = makeJobs();
   const recentHeadlines = new Map();
+  const lenses = { 'korean-film': 'Korean film', bollywood: 'Bollywood', hollywood: 'Hollywood', 'product-led': 'Product-led' };
 
   function makeJobs(queued = false) {
     return STATIC_POSTER_VARIANTS.map(variant => ({ variant, queued }));
@@ -18,6 +24,27 @@
   function status(message, error = false) {
     ui.status.textContent = message;
     ui.status.classList.toggle('error', error);
+  }
+
+  function selectedDirection() {
+    return ui.options.querySelector('input:checked')?.value;
+  }
+
+  function canReuseArtwork() {
+    return batch?.handle === ui.product.value && jobs.some(job => job.artwork);
+  }
+
+  function updateControls() {
+    const busy = generating || planning;
+    const hasProduct = products?.has(ui.product.value);
+    ui.product.disabled = busy || !products;
+    ui.original.disabled = busy;
+    ui.offer.disabled = busy;
+    ui.generate.disabled = busy || !hasProduct;
+    ui.analyze.disabled = busy || !hasProduct;
+    ui.generateDirected.disabled = busy || !selectedDirection();
+    ui.generateDirected.textContent = canReuseArtwork() ? 'Apply caption to existing posters' : 'Generate 4 posters with this caption';
+    for (const option of ui.options.querySelectorAll('input')) option.disabled = busy;
   }
 
   async function loadProducts() {
@@ -31,12 +58,75 @@
       if (!response.ok || !Array.isArray(data.products) || !data.products.length) throw new Error();
       products = new Map(data.products.map(product => [product.handle, product]));
       for (const product of products.values()) ui.product.add(new Option(product.title, product.handle));
-      ui.product.disabled = false;
       status('Choose a product to begin.');
     } catch {
       status('Could not load the Joyun catalog.', true);
       ui.reload.classList.remove('hidden');
-    } finally { loading = false; }
+    } finally { loading = false; updateControls(); }
+  }
+
+  function addText(parent, tag, text, className) {
+    if (!text) return;
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    parent.append(node);
+  }
+
+  function renderPlan() {
+    ui.options.replaceChildren();
+    ui.findings.replaceChildren();
+    ui.plan.classList.toggle('hidden', !plan);
+    if (!plan) return;
+    addText(ui.findings, 'p', plan.summary);
+    addText(ui.findings, 'p', plan.ingredients.length ? `Ingredients: ${plan.ingredients.join(', ')}` : '');
+    addText(ui.findings, 'p', plan.texture ? `Texture: ${plan.texture}` : '');
+    ui.catalog.href = plan.productUrl;
+    for (const direction of plan.directions) {
+      const label = document.createElement('label');
+      label.className = 'joyobot-option';
+      const option = document.createElement('input');
+      option.type = 'radio';
+      option.name = 'joyobot-direction';
+      option.value = direction.id;
+      const copy = document.createElement('span');
+      addText(copy, 'small', lenses[direction.id]);
+      addText(copy, 'span', direction.headline, 'joyobot-headline');
+      addText(copy, 'small', direction.support);
+      label.append(option, copy);
+      ui.options.append(label);
+    }
+  }
+
+  function feedback(message, error = false) {
+    ui.feedback.textContent = message;
+    ui.feedback.classList.toggle('error', error);
+  }
+
+  async function analyzeScenario() {
+    const handle = ui.product.value;
+    if (planning || generating || !products?.has(handle)) return;
+    if (!state.configured) { feedback('Connect OpenAI to use Joyobot.', true); return; }
+    planning = true;
+    state.working++;
+    updateControls();
+    renderResults();
+    feedback('Joyobot is analyzing the product and its official references…');
+    try {
+      const used = recentHeadlines.get(handle) || [];
+      const previousOptions = plan?.directions.map(direction => direction.headline) || [];
+      plan = await postJson('/api/joyobot-directions', { handle, recentHeadlines: [...used, ...previousOptions].slice(-5) });
+      renderPlan();
+      feedback('');
+      $('#joyobotPlanTitle').focus();
+    } catch (error) {
+      feedback(error.message, true);
+    } finally {
+      planning = false;
+      state.working--;
+      updateControls();
+      renderResults();
+    }
   }
 
   function renderResults() {
@@ -72,7 +162,7 @@
       if (job.image || job.error) {
         const retry = document.createElement('button');
         retry.type = 'button';
-        retry.disabled = generating;
+        retry.disabled = generating || planning;
         retry.textContent = job.image ? 'Regenerate' : 'Retry';
         retry.addEventListener('click', () => run(() => generatePoster(job)));
         footer.append(retry);
@@ -84,6 +174,7 @@
         footer.append(error);
       }
       card.append(preview, footer);
+      if (job.motion) card.append(job.motion);
       ui.results.append(card);
     }
   }
@@ -96,7 +187,9 @@
     renderResults();
     try {
       const artwork = await postJson('/api/auto-generate', { briefId: batch.briefId, variant: job.variant.id });
-      job.image = await composeStaticPoster(artwork.image, { ...artwork, ...batch, variant: job.variant.id });
+      const image = await composeArtwork(job, artwork, batch.copy);
+      replaceImage(job, image);
+      Object.assign(job, { artwork, layoutCopy: batch.copy });
     } catch (error) {
       job.error = error.message;
     } finally {
@@ -105,12 +198,44 @@
     }
   }
 
-  async function run(work) {
-    if (generating) return;
-    if (!state.configured) { status('Connect OpenAI to generate posters.', true); return; }
+  function composeArtwork(job, artwork, copy, layoutCopy) {
+    return composeStaticPoster(artwork.image, {
+      ...artwork, product: batch.product, protectedAreas: artwork.protectedAreas ?? null,
+      variant: job.variant.id, copy, layoutCopy,
+      fullBleed: ['application', 'before-after'].includes(job.variant.id)
+    });
+  }
+
+  function replaceImage(job, image) {
+    if (job.image === image) return;
+    if (job.motion) job.motion.dataset.cancelled = 'true';
+    job.image = image;
+    job.motion = window.PosterMotion?.(image, `joyun-${batch.handle}-${job.variant.id}`, {
+      prepareAutomatically: false, format: 'gif'
+    });
+  }
+
+  async function applyCaption({ headline, emphasis, support }) {
+    status('Updating the text on the existing artwork…');
+    const copy = { ...batch.copy, headline, emphasis, support };
+    const updated = [];
+    for (const job of jobs) {
+      if (!job.artwork) continue;
+      const image = await composeArtwork(job, job.artwork, copy, job.layoutCopy);
+      updated.push({ job, image });
+    }
+    for (const { job, image } of updated) replaceImage(job, image);
+    batch.copy = copy;
+    const used = recentHeadlines.get(batch.handle) || [];
+    recentHeadlines.set(batch.handle, [...used, headline].slice(-5));
+  }
+
+  async function run(work, needsOpenAI = true) {
+    if (generating || planning) return;
+    if (needsOpenAI && !state.configured) { status('Connect OpenAI to generate posters.', true); return; }
     generating = true;
     state.working++;
-    for (const field of [ui.product, ui.original, ui.offer, ui.generate]) field.disabled = true;
+    updateControls();
     renderResults();
     try {
       await work();
@@ -122,7 +247,7 @@
     } finally {
       generating = false;
       state.working--;
-      for (const field of [ui.product, ui.original, ui.offer, ui.generate]) field.disabled = false;
+      updateControls();
       renderResults();
     }
   }
@@ -131,13 +256,23 @@
     const product = products?.get(ui.product.value);
     ui.original.value = product?.originalPrice ?? '';
     ui.offer.value = product?.offerPrice ?? '';
-    ui.generate.disabled = !product;
+    plan = null;
+    renderPlan();
+    feedback('');
+    updateControls();
     status(product ? 'Review the prices, then generate.' : 'Choose a product to begin.');
   });
 
   ui.form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (generating || !products?.has(ui.product.value)) return;
+    if (generating || planning || !products?.has(ui.product.value)) return;
+    const chosen = event.submitter === ui.generateDirected ? plan?.directions.find(option => option.id === selectedDirection()) : null;
+    if (event.submitter === ui.generateDirected && !chosen) return;
+    if (chosen && canReuseArtwork()) {
+      await run(() => applyCaption(chosen), false);
+      return;
+    }
+    if (!ui.form.reportValidity()) return;
     if (ui.original.value && Number(ui.original.value) <= Number(ui.offer.value)) {
       status('The original price must be higher than the new price.', true);
       ui.original.focus();
@@ -146,15 +281,17 @@
     const handle = ui.product.value;
     const used = recentHeadlines.get(handle) || [];
     const inputs = { handle, originalPrice: ui.original.value, offerPrice: ui.offer.value, recentHeadlines: used };
+    if (chosen) Object.assign(inputs, { planId: plan.planId, directionId: chosen.id });
     if (jobs.some(job => job.image) && !confirm('Replace the current posters? This starts a new paid batch.')) return;
     await run(async () => {
-      status('Reading the catalog and writing a new caption…');
+      status(chosen ? 'Preparing the posters with your selected caption…' : 'Reading the catalog and writing a new caption…');
       const brief = await postJson('/api/auto-brief', inputs);
       batch = { ...brief, handle };
       recentHeadlines.set(handle, [...used, brief.copy.headline].slice(-5));
       ui.source.href = brief.productUrl;
       ui.source.textContent = brief.textureSource ? 'Joyun product & texture ↗' : 'Joyun product ↗';
       ui.source.classList.remove('hidden');
+      for (const job of jobs) if (job.motion) job.motion.dataset.cancelled = 'true';
       jobs = makeJobs(true);
       for (const job of jobs) await generatePoster(job);
     });
@@ -162,6 +299,8 @@
 
   ui.tab.addEventListener('click', loadProducts);
   ui.reload.addEventListener('click', loadProducts);
+  ui.analyze.addEventListener('click', analyzeScenario);
+  ui.options.addEventListener('change', updateControls);
   renderResults();
   if (!ui.panel.classList.contains('hidden')) loadProducts();
 })();
