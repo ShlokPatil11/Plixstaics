@@ -160,6 +160,31 @@
         download.download = `joyun-${batch.handle}-${job.variant.id}-${job.ratio.replace(':', 'x')}.png`;
         download.textContent = 'Download PNG';
         footer.append(download);
+        if (!job.motion) {
+          const animate = document.createElement('button');
+          animate.type = 'button';
+          animate.textContent = 'Animate to GIF';
+          const feedback = document.createElement('p');
+          feedback.setAttribute('role', 'status');
+          feedback.className = 'gen-error';
+          feedback.textContent = job.motionError || '';
+          feedback.hidden = !job.motionError;
+          animate.addEventListener('click', () => {
+            if (typeof window.PosterMotion !== 'function') {
+              job.motionError = 'Animation is unavailable on this deployment. Ask your admin to check the LemonPeel setup.';
+              feedback.textContent = job.motionError;
+              feedback.hidden = false;
+              return;
+            }
+            job.motion = window.PosterMotion(job.image, download.download.slice(0, -4), { format: 'gif' });
+            animate.remove();
+            feedback.remove();
+            card.append(job.motion);
+            job.motion.tabIndex = -1;
+            job.motion.focus();
+          });
+          footer.append(animate, feedback);
+        }
       }
       if (job.image || job.error) {
         const retry = document.createElement('button');
@@ -211,9 +236,8 @@
     if (job.image === image) return;
     if (job.motion) job.motion.dataset.cancelled = 'true';
     job.image = image;
-    job.motion = window.PosterMotion?.(image, `joyun-${batch.handle}-${job.variant.id}-${job.ratio.replace(':', 'x')}`, {
-      prepareAutomatically: false, format: 'gif'
-    });
+    job.motion = null;
+    job.motionError = '';
   }
 
   async function applyCaption({ headline, emphasis, support }) {
