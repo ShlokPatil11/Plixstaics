@@ -62,9 +62,17 @@ that hostname. Removing an address and applying the updated environment settings
 revokes its access. The allowlist controls membership. Per-user spending quotas
 are optional future work.
 
-Render's filesystem is ephemeral. Download completed images in the browser to keep
-them. LemonPeel animation uses the local Codex CLI integration and is disabled in
-hosted mode.
+Render's filesystem is ephemeral. Download completed images and animations in the
+browser to keep them.
+
+To enable hosted animation, add `LEMONPEEL_API_KEY` as a Render environment secret
+and enable Model API in its LemonPeel organization. The key's default workspace
+must allow the Hailuo image-to-video model. The app defaults to model ID `1073`.
+Set `LEMONPEEL_MODEL_ID` if your workspace lists the same model under another ID.
+The model must accept one image and offer five seconds at 768p. The Node runtime
+uses FFmpeg to export the result. Each signed-in user approves the credit quote,
+and LemonPeel retrieves the input through a short-lived poster link. Job status
+and downloads are available to the initiating account until the service restarts.
 
 ### Cloudflare Worker
 

@@ -6,6 +6,7 @@ import { renderPage } from './render-page.mjs';
 import { renderLanding } from './render-landing.mjs';
 import { createWorker } from '../worker/api.js';
 import { createAnimationRoutes } from './lemonpeel.mjs';
+import { createLemonPeelGeneration } from './lemonpeel-generation.mjs';
 
 const sharedEnvPath = new URL('../joyun_static/.env', import.meta.url);
 const hosted = process.argv.includes('--hosted') || process.env.RENDER === 'true';
@@ -27,7 +28,12 @@ if (hosted) {
   landing.html = landing.html.replace('</nav>', '<a href="/auth/logout">Sign out</a></nav>');
 }
 const canvas = !hosted && env.LEMONPEEL_CANVAS_ID;
-const handleAnimation = createAnimationRoutes(canvas, origin);
+const generation = hosted && env.LEMONPEEL_API_KEY?.trim()
+  ? createLemonPeelGeneration({
+    apiKey: env.LEMONPEEL_API_KEY.trim(), modelId: env.LEMONPEEL_MODEL_ID?.trim() || '1073', origin,
+  })
+  : null;
+const handleAnimation = createAnimationRoutes(canvas, origin, generation);
 const server = createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, origin);
@@ -40,22 +46,26 @@ const server = createServer(async (incoming, outgoing) => {
         outgoing.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' }).end('ok');
         return;
       }
+      if (generation?.serveInput(incoming, outgoing, url)) return;
       const user = await authenticate(incoming, outgoing, url);
       if (!user) return;
+      if (generation && await handleAnimation(incoming, outgoing, user.sub)) return;
       if (url.pathname === '/joyun') {
         outgoing.writeHead(308, { location: '/joyun/' + url.search }).end();
         return;
       }
       if (url.pathname.startsWith('/joyun/')) {
         incoming.url = url.pathname.slice('/joyun'.length) + url.search;
+        if (generation && await handleAnimation(incoming, outgoing, user.sub)) return;
         await handleJoyun(incoming, outgoing, user.sub);
         return;
       }
     }
-    if (await handleAnimation(incoming, outgoing)) return;
+    if (!hosted && await handleAnimation(incoming, outgoing)) return;
     const html = await renderPage();
-    const page = canvas ? html.replace('<script>', '<script src="/api/animations/client.js"></script><script>') : html;
-    const worker = createWorker(page, { landing, localAnimation: Boolean(canvas) });
+    const animationEnabled = Boolean(canvas || generation);
+    const page = animationEnabled ? html.replace('<script>', '<script src="/api/animations/client.js"></script><script>') : html;
+    const worker = createWorker(page, { landing, localAnimation: animationEnabled });
     const init = { method: incoming.method, headers: incoming.headers };
     if (!['GET', 'HEAD'].includes(incoming.method)) { init.body = Readable.toWeb(incoming); init.duplex = 'half'; }
     const response = await worker.fetch(new Request(url, init), env);

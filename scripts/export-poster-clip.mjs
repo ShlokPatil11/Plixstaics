@@ -55,8 +55,11 @@ export async function exportPosterClip(source, { format = 'mp4' } = {}) {
   }
 }
 
-export function sendPosterClip(request, response, video) {
-  const headers = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=300' };
+export function sendPosterClip(request, response, video, { noStore = false } = {}) {
+  const headers = {
+    'content-type': 'video/mp4', 'accept-ranges': 'bytes',
+    'cache-control': noStore ? 'private, no-store' : 'private, max-age=300',
+  };
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '');
   if (range && (range[1] || range[2])) {
     const start = range[1] ? Number(range[1]) : Math.max(0, video.length - Number(range[2]));

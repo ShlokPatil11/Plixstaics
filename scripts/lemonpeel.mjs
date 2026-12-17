@@ -16,6 +16,7 @@ const prompt = [
 ].join(' ');
 const maxPosterBytes = 8 * 1024 * 1024;
 const client = readFileSync(new URL('./poster-motion.js', import.meta.url), 'utf8');
+const hostedClient = client.replaceAll(' · Safety checker on', '');
 
 function lemonPeelConnection() {
   const env = { ...process.env };
@@ -119,7 +120,8 @@ function mediaUrl(value) {
   return url;
 }
 
-export function createAnimationRoutes(workflowId, origin) {
+export function createAnimationRoutes(workflowId, origin, generation) {
+  const enabled = Boolean(workflowId || generation);
   const jobs = new Map();
   const byPoster = new Map();
   let connection;
@@ -156,6 +158,11 @@ export function createAnimationRoutes(workflowId, origin) {
 
   async function prepare(job, poster) {
     await checkPosterExporter();
+    if (generation) {
+      const quote = await generation.quote();
+      Object.assign(job, quote, { poster, phase: 'approval' });
+      return;
+    }
     // One ticket can upload several posters. Resolve each new canvas node before uploading the next.
     const uploaded = uploadQueue.then(() => upload(poster));
     uploadQueue = uploaded.catch(() => { ticket = null; });
@@ -175,22 +182,48 @@ export function createAnimationRoutes(workflowId, origin) {
   }
 
   function fail(job, error) {
+    generation?.release(job);
     job.phase = 'failed';
     job.error = error.message;
   }
 
   async function refresh(job) {
-    const node = await call('get_node', { node_id: job.nodeId });
+    const node = generation ? await generation.status(job.runId) : await call('get_node', { node_id: job.nodeId });
     const result = node.node ?? node;
-    const video = result.outputs?.find(output => output.type === 'videoUrl' && output.url);
+    const video = (!generation || result.status === 'completed')
+      && result.outputs?.find(output => ['videoUrl', 'video'].includes(output.type) && output.url);
     if (video) {
       const remote = await fetch(mediaUrl(video.url), { redirect: 'error', signal: AbortSignal.timeout(60000) });
       if (!remote.ok || !remote.body) throw new Error('The animation file is unavailable.');
-      job.video = await exportPosterClip(Readable.fromWeb(remote.body));
+      try {
+        job.video = await exportPosterClip(Readable.fromWeb(remote.body));
+      } catch (error) {
+        if (!generation) throw error;
+        fail(job, new Error('The animation rendered, but the studio could not export it. Check LemonPeel before running it again.'));
+        job.phase = 'unknown';
+        return;
+      }
       job.phase = 'ready';
+      generation?.release(job);
     } else if (['failed', 'error', 'canceled', 'cancelled'].includes(String(result.status).toLowerCase())) {
       fail(job, new Error('LemonPeel reported that this video generation failed.'));
+    } else if (generation && result.status === 'completed') {
+      fail(job, new Error('LemonPeel completed the run without returning a video.'));
     }
+  }
+
+  function pollHosted(job, deadline = Date.now() + 20 * 60 * 1000) {
+    setTimeout(async () => {
+      if (job.phase !== 'running') return;
+      if (Date.now() >= deadline) {
+        generation.release(job);
+        job.phase = 'unknown';
+        job.error = 'The studio stopped waiting for this run. Check LemonPeel before starting another paid run.';
+        return;
+      }
+      try { await refresh(job); } catch { /* Try again if the provider or its media host is temporarily unavailable. */ }
+      if (job.phase === 'running') pollHosted(job, deadline);
+    }, 5000).unref();
   }
 
   function publicJob(job) {
@@ -198,25 +231,27 @@ export function createAnimationRoutes(workflowId, origin) {
     return { id, phase, credits, balance, error };
   }
 
-  return async function handleAnimation(request, response) {
+  return async function handleAnimation(request, response, owner) {
     const url = new URL(request.url, origin);
     const route = /^\/api\/animations(?:\/([a-f0-9-]+)(\/(?:video|gif))?)?$/.exec(url.pathname);
     if (url.pathname === '/api/animations/client.js' && request.method === 'GET') {
       response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
-      response.end(workflowId ? client : '');
+      response.end(generation ? hostedClient : workflowId ? client : '');
       return true;
     }
     if (!route) return false;
     const requestOrigin = request.headers.origin;
     const localHost = new URL(origin).host;
     const allowedHost = request.headers.host === localHost || request.headers.host === localHost.replace('127.0.0.1', 'localhost');
-    if (!allowedHost || (requestOrigin && ![origin, origin.replace('127.0.0.1', 'localhost')].includes(requestOrigin)) || request.headers['sec-fetch-site'] === 'cross-site') {
-      sendJson(response, 403, { error: 'Open this studio locally to animate posters.' });
+    const allowedLocal = allowedHost && (!requestOrigin || [origin, origin.replace('127.0.0.1', 'localhost')].includes(requestOrigin))
+      && request.headers['sec-fetch-site'] !== 'cross-site';
+    if (generation ? !owner : !allowedLocal) {
+      sendJson(response, 403, { error: generation ? 'Sign in to animate posters.' : 'Open this studio locally to animate posters.' });
       return true;
     }
     const [, id, mediaRoute] = route;
     try {
-      if (!workflowId) {
+      if (!enabled) {
         sendJson(response, 503, { error: 'A LemonPeel canvas is not configured for this studio.' });
       } else if (request.method === 'POST' && !id && request.headers['content-type'] === 'image/png') {
         if (Number(request.headers['content-length']) > maxPosterBytes) {
@@ -224,16 +259,17 @@ export function createAnimationRoutes(workflowId, origin) {
           return true;
         }
         const poster = await readPoster(request);
-        const digest = createHash('sha256').update(poster).digest('hex');
+        const digest = (owner ? owner + ':' : '') + createHash('sha256').update(poster).digest('hex');
         let job = byPoster.get(digest);
         if (!job || job.phase === 'failed') {
-          if (jobs.size >= 100) {
-            const oldest = [...jobs.values()].find(item => ['failed', 'ready', 'approval'].includes(item.phase));
+          if (jobs.size >= (generation ? 12 : 100)) {
+            const oldest = [...jobs.values()].find(item => ['failed', 'ready', 'approval', 'unknown'].includes(item.phase));
             if (!oldest) throw new Error('Too many animations are in progress. Try again when a job finishes.');
             jobs.delete(oldest.id);
+            generation?.release(oldest);
             if (byPoster.get(oldest.digest) === oldest) byPoster.delete(oldest.digest);
           }
-          job = { id: randomUUID(), phase: 'preparing', digest };
+          job = { id: randomUUID(), phase: 'preparing', digest, owner };
           jobs.set(job.id, job);
           byPoster.set(digest, job);
           prepare(job, poster).catch(error => fail(job, error));
@@ -241,26 +277,44 @@ export function createAnimationRoutes(workflowId, origin) {
         sendJson(response, 202, publicJob(job));
       } else {
         const job = jobs.get(id);
-        if (!job) {
+        if (!job || job.owner !== owner) {
           sendJson(response, 404, { error: 'Animation job expired. Prepare it again from the poster.' });
         } else if (mediaRoute === '/gif' && request.method === 'GET' && job.video) {
           job.gifExport ??= exportPosterClip(Readable.from([job.video]), { format: 'gif' }).finally(() => { job.gifExport = null; });
           const gif = await job.gifExport;
-          response.writeHead(200, { 'content-type': 'image/gif', 'content-length': gif.length, 'cache-control': 'private, max-age=300' });
+          response.writeHead(200, {
+            'content-type': 'image/gif', 'content-length': gif.length,
+            'cache-control': generation ? 'private, no-store' : 'private, max-age=300',
+          });
           response.end(gif);
         } else if (mediaRoute === '/video' && request.method === 'GET' && job.video) {
-          sendPosterClip(request, response, job.video);
+          sendPosterClip(request, response, job.video, { noStore: Boolean(generation) });
         } else if (!mediaRoute && request.method === 'POST' && request.headers['content-type'] === 'application/json') {
           if (job.phase === 'approval') {
+            if (generation && [...jobs.values()].filter(item => item.phase === 'running').length >= 2) {
+              sendJson(response, 429, { error: 'Two animations are running. Try again when one finishes.' });
+              return true;
+            }
             job.phase = 'running';
-            job.refresh = call('run_node', { node_id: job.nodeId, confirmed: true }).catch(error => {
-              job.error = error.message + ' Check the canvas before starting another paid run.';
+            const start = generation
+              ? generation.start(job, prompt).then(runId => {
+                job.runId = runId;
+                job.poster = null;
+                pollHosted(job);
+              })
+              : call('run_node', { node_id: job.nodeId, confirmed: true });
+            job.refresh = start.catch(error => {
+              if (generation && error.status >= 400 && error.status < 500) {
+                fail(job, error);
+                return;
+              }
+              job.error = error.message + ' Check LemonPeel before starting another paid run.';
               job.phase = 'unknown';
             }).finally(() => { job.refresh = null; });
           }
           sendJson(response, 202, publicJob(job));
         } else if (!mediaRoute && request.method === 'GET') {
-          if (job.phase === 'running' && !job.refresh) {
+          if (!generation && job.phase === 'running' && !job.refresh) {
             job.refresh = refresh(job).finally(() => { job.refresh = null; });
             await job.refresh;
           }

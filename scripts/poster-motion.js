@@ -4,7 +4,7 @@
   async function request(url, options) {
     const response = await fetch(url, options);
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'The animation request failed.');
+    if (!response.ok) throw Object.assign(new Error(data.error || 'The animation request failed.'), { status: response.status });
     return data;
   }
 
@@ -87,7 +87,12 @@
       status.textContent = 'Starting the LemonPeel animation…';
       try {
         show(await request(api + '/' + job.id, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
-      } catch {
+      } catch (error) {
+        if (error.status === 429) {
+          show(job);
+          status.textContent = error.message;
+          return;
+        }
         await poll();
       }
     }
