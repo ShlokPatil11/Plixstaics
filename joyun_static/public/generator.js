@@ -261,7 +261,7 @@
     const link = document.createElement('a');
     link.download = `${(ui.brand.value || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${slug}.png`;
     link.href = item.composed; link.click();
-    postJson('/api/save-creative', { image: item.composed, index: VARIANTS.indexOf(job.variant) + 1, slug }).catch(() => {});
+    postJson('api/save-creative', { image: item.composed, index: VARIANTS.indexOf(job.variant) + 1, slug }).catch(() => {});
   }
 
   function displayVariant(variant, artwork) {
@@ -325,7 +325,7 @@
     const context = JSON.stringify({ brand, product, details, notes });
     if (g.reference?.image !== referenceImage || g.reference.context !== context) {
       setStatus('Analyzing the reference for poster five…');
-      const analysis = await postJson('/api/static-reference', { brand, product, details, notes, referenceImage });
+      const analysis = await postJson('api/static-reference', { brand, product, details, notes, referenceImage });
       g.reference = { image: referenceImage, context, analysis };
     }
     return g.reference.analysis;
@@ -351,7 +351,7 @@
 ${body.details}`;
       if (!g.copy || g.copyKey !== key) {
         setStatus('Reading the poster text from your details…');
-        g.copy = await postJson('/api/static-copy', { brand: body.brand, product: body.product, details: body.details });
+        g.copy = await postJson('api/static-copy', { brand: body.brand, product: body.product, details: body.details });
         g.copyKey = key;
       }
       renderCopy();
@@ -371,7 +371,7 @@ ${body.details}`;
             payload.referenceImage = referenceImage;
           }
           setStatus(`Generating ${variant.name.toLowerCase()} · ${ratio}… keep this page open.`);
-          const result = await postJson('/api/static-generate', payload);
+          const result = await postJson('api/static-generate', payload);
           const copy = variant === REFERENCE_VARIANT ? { ...g.copy, before: '', after: '' } : g.copy;
           const composed = await composeStaticPoster(result.image, {
             ratio, variant: displayVariant(variant, result), copy, product: body.product,

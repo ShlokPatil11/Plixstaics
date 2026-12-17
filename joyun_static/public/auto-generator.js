@@ -54,7 +54,7 @@
     ui.reload.classList.add('hidden');
     status('Loading the Joyun catalog…');
     try {
-      const response = await fetch('/api/catalog-products', { signal: AbortSignal.timeout(15000) });
+      const response = await fetch('api/catalog-products', { signal: AbortSignal.timeout(15000) });
       const data = await response.json();
       if (!response.ok || !Array.isArray(data.products) || !data.products.length) throw new Error();
       products = new Map(data.products.map(product => [product.handle, product]));
@@ -116,7 +116,7 @@
     try {
       const used = recentHeadlines.get(handle) || [];
       const previousOptions = plan?.directions.map(direction => direction.headline) || [];
-      plan = await postJson('/api/joyobot-directions', { handle, recentHeadlines: [...used, ...previousOptions].slice(-5) });
+      plan = await postJson('api/joyobot-directions', { handle, recentHeadlines: [...used, ...previousOptions].slice(-5) });
       renderPlan();
       feedback('');
       $('#joyobotPlanTitle').focus();
@@ -188,7 +188,7 @@
     status(`Generating ${job.variant.name.toLowerCase()} · ${job.ratio}…`);
     renderResults();
     try {
-      const artwork = await postJson('/api/auto-generate', { briefId: batch.briefId, variant: job.variant.id, ratio: job.ratio });
+      const artwork = await postJson('api/auto-generate', { briefId: batch.briefId, variant: job.variant.id, ratio: job.ratio });
       const image = await composeArtwork(job, artwork, batch.copy);
       replaceImage(job, image);
       Object.assign(job, { artwork, layoutCopy: batch.copy });
@@ -259,7 +259,7 @@
     if (!handle) return;
     addText(ui.profile, 'p', 'Reading the official Joyun product page…');
     try {
-      const product = await postJson('/api/catalog-profile', { handle });
+      const product = await postJson('api/catalog-profile', { handle });
       if (ui.product.value !== handle) return;
       ui.profile.replaceChildren();
       addText(ui.profile, 'strong', product.title);
@@ -320,7 +320,7 @@
     if (jobs.some(job => job.image) && !confirm('Replace the current posters? This starts a new paid batch.')) return;
     await run(async () => {
       status(chosen ? 'Preparing the posters with your selected caption…' : 'Reading the catalog and writing a new caption…');
-      const brief = await postJson('/api/auto-brief', inputs);
+      const brief = await postJson('api/auto-brief', inputs);
       batch = { ...brief, handle, ratios };
       recentHeadlines.set(handle, [...used, brief.copy.headline].slice(-5));
       ui.source.href = brief.productUrl;

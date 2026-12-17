@@ -175,15 +175,15 @@ async function restoreSession() {
   toast('Restored your previous session. The video file itself is not stored.');
 }
 
-const studioStatus = fetch('/api/status').then(response => response.json());
+const studioStatus = fetch('api/status').then(response => response.json());
 
 async function initialize() {
   try {
     const [status, ref1, ref2, ref3] = await Promise.all([
       studioStatus,
-      loadAsDataUrl('/assets/style-reference-1.jpeg'),
-      loadAsDataUrl('/assets/style-reference-2.jpeg'),
-      loadAsDataUrl('/assets/style-reference-3.jpeg').catch(() => null)
+      loadAsDataUrl('assets/style-reference-1.jpeg'),
+      loadAsDataUrl('assets/style-reference-2.jpeg'),
+      loadAsDataUrl('assets/style-reference-3.jpeg').catch(() => null)
     ]);
     state.configured = Boolean(status.configured);
     state.styleRefs = [ref1, ref2, ref3].filter(Boolean);
@@ -238,7 +238,7 @@ function setVideo(file) {
 function setServerVideo(name) {
   if (state.videoUrl.startsWith('blob:')) URL.revokeObjectURL(state.videoUrl);
   state.videoFile = { name, type: 'video/mp4', runtime: true };
-  state.videoUrl = '/api/source-video';
+  state.videoUrl = 'api/source-video';
   state.frames = [];
   state.analysis = null;
   resetFaces();
@@ -377,7 +377,7 @@ async function runAnalysis() {
     state.frames = await extractFrames(8);
     el.analysisProgress.textContent = state.configured ? 'Identifying product, packaging and talent…' : 'Building demo creative directions…';
     el.progressBar.style.width = '70%';
-    state.analysis = await postJson('/api/analyze', { frames: state.frames, styleRefs: state.styleRefs });
+    state.analysis = await postJson('api/analyze', { frames: state.frames, styleRefs: state.styleRefs });
     el.progressBar.style.width = '100%';
     await new Promise(resolve => setTimeout(resolve, 350));
     resetFaces();
@@ -768,7 +768,7 @@ async function applyCopilotEdit() {
   addCopilotMessage('user', `<b>@${escapeHtml(item.concept.name)}</b> ${escapeHtml(instruction)}${state.editAttachments.length ? `<small>${state.editAttachments.length} reference${state.editAttachments.length > 1 ? 's' : ''} attached</small>` : ''}`);
   const pending = addCopilotMessage('assistant', `<span class="typing">Thinking with Groq<i></i><i></i><i></i></span>`);
   try {
-    const chat = await postJson('/api/chat', {
+    const chat = await postJson('api/chat', {
       instruction, history: state.editMessages, referenceCount: state.editAttachments.length,
       concept: item.concept, analysis: state.analysis
     });
@@ -781,7 +781,7 @@ async function applyCopilotEdit() {
     }
     pending.querySelector('p').innerHTML = `<span class="typing">${escapeHtml(chat.reply)}<i></i><i></i><i></i></span>`;
     preview.classList.add('editing');
-    const result = await postJson('/api/edit-image', {
+    const result = await postJson('api/edit-image', {
       image: item.image, ratio: item.concept.ratio, instruction: chat.editInstruction || instruction,
       references: state.editAttachments.map(file => file.dataUrl), concept: item.concept, analysis: state.analysis
     });
@@ -792,7 +792,7 @@ async function applyCopilotEdit() {
     pending.querySelector('p').innerHTML = `Done — I updated <b>${escapeHtml(item.concept.name)}</b>. The product-matched typography remains editable and unchanged.`;
     try {
       const composed = await composeCreative(index);
-      await postJson('/api/save-creative', { image: composed, index: index + 1, slug: videoPosterSlug(item.concept) });
+      await postJson('api/save-creative', { image: composed, index: index + 1, slug: videoPosterSlug(item.concept) });
     } catch (saveError) { console.error('Could not save edited creative', saveError); }
     el.copilotPrompt.value = '';
     state.editAttachments = [];
@@ -930,7 +930,7 @@ async function generateOne(index, card, manual) {
     // Send ALL frames so the model has the best chance of finding the product
     const selectedFrames = state.frames.filter(Boolean);
     const productCrop = videoUsesCanvas(item.concept) ? await cropProduct().catch(() => null) : null;
-    const result = await postJson('/api/generate', {
+    const result = await postJson('api/generate', {
       productCrop,
       ratio: item.concept.ratio,
       sourceFrames: selectedFrames,
@@ -951,7 +951,7 @@ async function generateOne(index, card, manual) {
     try {
       const composed = await composeCreative(index);
       if (window.PosterMotion) card.append(window.PosterMotion(composed, videoPosterSlug(item.concept)));
-      const saved = await postJson('/api/save-creative', {
+      const saved = await postJson('api/save-creative', {
         image: composed,
         index: index + 1,
         slug: videoPosterSlug(item.concept)

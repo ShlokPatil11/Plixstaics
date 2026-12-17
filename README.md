@@ -14,7 +14,7 @@ When analysis detects multiple distinct people, generation pauses at **Who shoul
 
 ## Run locally
 
-Requires Node.js 22 or newer. No dependencies to install.
+Requires Node.js 22 or newer. Run `npm ci` to install the dependencies for hosted mode and its tests.
 
 1. If `joyun_static/.env` does not exist, copy `joyun_static/.env.example` to it.
 2. Set `OPENAI_API_KEY` in `joyun_static/.env`. PLIX and Joyun share this file. Terminal variables and settings in an optional root `.env` can override PLIX's configuration.
@@ -37,6 +37,36 @@ For local poster animation, connect the LemonPeel MCP server in the Codex CLI, i
 - Review and download 1080×1080 or 1080×1350 PNGs. Canvas resizes the poster and places the detected standalone logo in the reserved corner. If no attachment is classified as a logo, it uses the original transparent PLIX asset from `assets/plix-logo.png`. The image model leaves standalone logo artwork to the app. No white fade, header or text overlay is added. Check model-rendered headlines before publishing.
 
 ## Hosting and configuration
+
+### Render
+
+Import this repository from the Render dashboard using **New → Blueprint**. The root
+`render.yaml` deploys one web service from `main`. It serves the studio home at `/`,
+PLIX at `/plix`, and Joyun at `/joyun/`. Render's health check is at `/health`.
+
+Create a **Web application** OAuth client in Google Auth Platform. Add the exact
+authorized redirect URI `https://YOUR-RENDER-HOST/auth/callback` using the service's
+actual public hostname. For a custom domain, also set `PUBLIC_ORIGIN` in Render to
+its HTTPS origin. While the Google app is in testing, add the same users as Google
+OAuth test users.
+
+Enter these values in Render's environment settings.
+
+- `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from the Google OAuth client.
+- `ALLOWED_EMAILS` as a comma-separated list of individual Gmail or Google Workspace addresses.
+- `OPENAI_API_KEY` for the deployed studios. Set `GROQ_API_KEY` there too if you use Joyun chat.
+
+Use a single Render instance. Sessions are stored in memory and expire after eight
+hours or on restart. Signing in or out clears the browser's saved studio data on
+that hostname. Removing an address and applying the updated environment settings
+revokes its access. The allowlist controls membership. Per-user spending quotas
+are optional future work.
+
+Render's filesystem is ephemeral. Download completed images in the browser to keep
+them. LemonPeel animation uses the local Codex CLI integration and is disabled in
+hosted mode.
+
+### Cloudflare Worker
 
 `npm run build` produces a self-contained Cloudflare Worker ES module at `dist/server/index.js` plus `.openai/hosting.json`. The source separates API, browser code and styles; the build embeds the frontend into the Worker. Keep the hosted Site private: its platform access policy protects the paid generation endpoint. A public deployment would require application authentication and spending controls first.
 

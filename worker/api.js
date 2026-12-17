@@ -294,6 +294,7 @@ function landingAsset(request, base64, contentType) {
 
 function joyunStudioLink(value) {
   const fallback = 'http://127.0.0.1:4173/';
+  if (value === '/joyun/') return value;
   try {
     const url = new URL(value || fallback);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return fallback;

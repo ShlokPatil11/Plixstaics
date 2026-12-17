@@ -35,6 +35,7 @@ button { color: inherit; font: inherit; cursor: pointer; }
 .masthead-actions button { min-height: 36px; padding: 0 clamp(8px, 1.3vw, 15px); border: 0; border-radius: 999px; background: transparent; color: #fff; font-size: 12px; text-transform: uppercase; }
 .masthead-actions button:hover { background: #ffffff24; }
 .masthead-actions button:focus-visible { outline-color: #fff; outline-offset: 1px; }
+.masthead-actions a { color: #fff; padding: 10px; font-size: 12px; text-transform: uppercase; }
 .studio-dialog { width: min(460px, calc(100% - 32px)); padding: 26px; border: 1px solid #e4e5e7; border-radius: 18px; color: inherit; box-shadow: 0 15px 60px #191b1d30; }
 .studio-dialog::backdrop { background: #191b1d55; }
 .studio-dialog h2 { margin: 0; font-size: 23px; letter-spacing: -.025em; }

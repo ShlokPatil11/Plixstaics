@@ -1,14 +1,14 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const JOYUN_BRAND_SYSTEM = require('./public/brand-system.js');
 const { findCatalogTexture, listCatalogProducts, loadCatalogProduct, saveCatalogAnalysis } = require('./catalog-texture.js');
 
 // ── Load .env file if present ─────────────────────────────────────────────────
 const envPath = path.join(__dirname, '.env');
-if (fs.existsSync(envPath)) {
+if (require.main === module && fs.existsSync(envPath)) {
   fs.readFileSync(envPath, 'utf8').split('\n').forEach(line => {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) return;
@@ -26,7 +26,7 @@ const PORT = Number(process.env.PORT || 4173);
 const SERVER_RUN_ID = randomUUID();
 const animationModule = ['../scripts/lemonpeel.mjs', '../Plixstaics/scripts/lemonpeel.mjs']
   .map(file => path.resolve(__dirname, file)).find(file => fs.existsSync(file));
-const animations = animationModule && process.env.LEMONPEEL_CANVAS_ID
+const animations = require.main === module && animationModule && process.env.LEMONPEEL_CANVAS_ID
   ? import(pathToFileURL(animationModule).href).then(({ createAnimationRoutes }) => createAnimationRoutes(process.env.LEMONPEEL_CANVAS_ID, `http://127.0.0.1:${PORT}`))
   : null;
 const API_KEY = process.env.OPENAI_API_KEY || '';
@@ -224,12 +224,14 @@ function serveSourceVideo(req, res) {
   fs.createReadStream(SOURCE_VIDEO_PATH, { start, end }).pipe(res);
 }
 
-function saveCreative(body) {
+function saveCreative(body, owner) {
   const match = /^data:image\/png;base64,(.+)$/s.exec(body.image || '');
   if (!match) throw Object.assign(new Error('A PNG data URL is required.'), { status: 400 });
   const slug = String(body.slug || `creative-${body.index || 1}`)
     .toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '') || 'creative';
-  const outputDir = path.join(ROOT, 'generated');
+  const outputDir = owner
+    ? path.join(ROOT, 'generated', createHash('sha256').update(owner).digest('hex'))
+    : path.join(ROOT, 'generated');
   fs.mkdirSync(outputDir, { recursive: true });
   const filename = `${String(Number(body.index || 1)).padStart(2, '0')}-${slug}.png`;
   const outputPath = path.join(outputDir, filename);
@@ -1143,17 +1145,17 @@ const joyobotPlans = new Map();
 const autoBriefLifetime = 60 * 60 * 1000;
 const maxAutoBriefs = 8;
 
-function rememberAutoContext(cache, data) {
+function rememberAutoContext(cache, data, owner) {
   const id = randomUUID();
   if (cache.size >= maxAutoBriefs) cache.delete(cache.keys().next().value);
-  cache.set(id, { ...data, expiresAt: Date.now() + autoBriefLifetime });
+  cache.set(id, { ...data, owner, expiresAt: Date.now() + autoBriefLifetime });
   return id;
 }
 
-function readAutoContext(cache, id, message) {
+function readAutoContext(cache, id, message, owner) {
   const context = cache.get(id);
-  if (context && context.expiresAt > Date.now()) return context;
-  cache.delete(id);
+  if (context?.expiresAt <= Date.now()) cache.delete(id);
+  else if (context && context.owner === owner) return context;
   throw Object.assign(new Error(message), { status: 410 });
 }
 
@@ -1266,7 +1268,7 @@ function readJoyobotPlan(payload, avoid) {
   return { summary, texture: catalogLine(plan.texture, 150), ingredients, directions };
 }
 
-async function planJoyobot(body) {
+async function planJoyobot(body, owner) {
   const product = await selectedCatalogProduct(body?.handle);
   requireCatalogPackshot(product);
   const avoid = [...catalogHeadlineExamples, ...readRecentHeadlines(body.recentHeadlines)];
@@ -1286,13 +1288,13 @@ For each option give one original headline of 4 to 8 words and at most 90 charac
     })
   });
   const plan = readJoyobotPlan(reply, avoid);
-  const planId = rememberAutoContext(joyobotPlans, { product, directions: plan.directions });
+  const planId = rememberAutoContext(joyobotPlans, { product, directions: plan.directions }, owner);
   return { ...plan, planId, productUrl: product.productUrl };
 }
 
-async function prepareAutoBrief(body) {
+async function prepareAutoBrief(body, owner) {
   const { handle, planId, directionId, originalPrice: original, offerPrice: offer, recentHeadlines } = body || {};
-  const plan = planId == null ? null : readAutoContext(joyobotPlans, planId, 'These Joyobot captions expired. Ask Joyobot for new captions.');
+  const plan = planId == null ? null : readAutoContext(joyobotPlans, planId, 'These Joyobot captions expired. Ask Joyobot for new captions.', owner);
   const direction = plan?.directions.find(option => option.id === directionId);
   if (plan && (plan.product.handle !== handle || !direction)) {
     throw Object.assign(new Error('Choose a Joyobot caption for the selected product.'), { status: 400 });
@@ -1305,23 +1307,24 @@ async function prepareAutoBrief(body) {
   const product = plan?.product || await selectedCatalogProduct(handle);
   requireCatalogPackshot(product);
   const caption = direction || await writeCatalogCaption(product, readRecentHeadlines(recentHeadlines));
-  const briefId = rememberAutoContext(autoBriefs, { product });
+  const briefId = rememberAutoContext(autoBriefs, { product }, owner);
   return {
     briefId, product: product.title, productUrl: product.productUrl, textureSource: product.texture?.productUrl,
     copy: { headline: caption.headline, emphasis: caption.emphasis, support: caption.support, originalPrice: originalPrice === null ? '' : rupees.format(originalPrice), offerPrice: rupees.format(offerPrice), cta: 'Shop Now' }
   };
 }
 
-async function autoGenerate(body) {
+async function autoGenerate(body, owner) {
   const { briefId, variant, ratio } = body || {};
   posterFormat(ratio);
   if (!STATIC_VARIANTS.includes(variant)) throw Object.assign(new Error('Choose a valid poster type.'), { status: 400 });
-  let { product } = readAutoContext(autoBriefs, briefId, 'This poster set expired. Generate a new set to continue.');
+  const brief = readAutoContext(autoBriefs, briefId, 'This poster set expired. Generate a new set to continue.', owner);
+  let { product } = brief;
   if (variant === 'before-after' && product.media.comparison.length && !product.comparison.length) {
     selectedCatalogProfiles.delete(product.handle);
     product = await selectedCatalogProduct(product.handle);
     requireCatalogPackshot(product);
-    readAutoContext(autoBriefs, briefId, 'This poster set expired. Generate a new set to continue.').product = product;
+    brief.product = product;
   }
   const texture = ['product', 'application'].includes(variant) ? product.texture : null;
   return staticGenerate({
@@ -1334,7 +1337,7 @@ async function autoGenerate(body) {
   });
 }
 
-function serveStatic(req, res) {
+function serveStatic(req, res, hosted) {
   const requestPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   const relative = requestPath === '/' ? 'index.html' : requestPath.replace(/^\/+/, '');
   const file = path.resolve(PUBLIC_DIR, relative);
@@ -1345,13 +1348,22 @@ function serveStatic(req, res) {
     if (error || !stat.isFile()) { res.writeHead(404); res.end('Not found'); return; }
     const extension = path.extname(file).toLowerCase();
     const headers = { 'content-type': MIME[extension] || 'application/octet-stream' };
-    if (extension === '.html' || extension === '.js') headers['cache-control'] = 'no-cache';
+    if (hosted) headers['cache-control'] = 'private, no-store';
+    else if (extension === '.html' || extension === '.js') headers['cache-control'] = 'no-cache';
+    if (hosted && file === path.join(PUBLIC_DIR, 'index.html')) {
+      fs.readFile(file, 'utf8', (readError, html) => {
+        if (readError) return res.writeHead(500).end('Studio page unavailable.');
+        res.writeHead(200, headers);
+        res.end(req.method === 'HEAD' ? undefined : html.replace('http://127.0.0.1:3000/?skip-intro=1', '/?skip-intro=1'));
+      });
+      return;
+    }
     res.writeHead(200, headers);
     fs.createReadStream(file).pipe(res);
   });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res, owner) {
   try {
     if (req.url.startsWith('/api/animations/')) {
       if (animations && await (await animations)(req, res)) return;
@@ -1368,11 +1380,14 @@ const server = http.createServer(async (req, res) => {
         configured: Boolean(API_KEY), analysisModel: ANALYSIS_MODEL, imageModel: IMAGE_MODEL,
         chatConfigured: Boolean(GROQ_API_KEY), chatModel: GROQ_MODEL,
         brandSystem: { name: JOYUN_BRAND_SYSTEM.name, version: 'brandbook-2026-02-10' },
-        hasSourceVideo: Boolean(SOURCE_VIDEO_PATH && fs.existsSync(SOURCE_VIDEO_PATH)),
-        sourceVideoName: SOURCE_VIDEO_PATH ? path.basename(SOURCE_VIDEO_PATH) : ''
+        hasSourceVideo: Boolean(!owner && SOURCE_VIDEO_PATH && fs.existsSync(SOURCE_VIDEO_PATH)),
+        sourceVideoName: !owner && SOURCE_VIDEO_PATH ? path.basename(SOURCE_VIDEO_PATH) : ''
       });
     }
-    if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/api/source-video') return serveSourceVideo(req, res);
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/api/source-video') {
+      if (owner) return sendJson(res, 404, { error: 'No shared source video is available.' });
+      return serveSourceVideo(req, res);
+    }
     if (req.method === 'POST' && req.url === '/api/analyze') {
       return sendJson(res, 200, await analyze(await readJson(req)));
     }
@@ -1400,13 +1415,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { title, productUrl, ...analysis, hasComparison: media.comparison.length > 0 });
     }
     if (req.method === 'POST' && req.url === '/api/auto-brief') {
-      return sendJson(res, 200, await prepareAutoBrief(await readJson(req)));
+      return sendJson(res, 200, await prepareAutoBrief(await readJson(req), owner));
     }
     if (req.method === 'POST' && req.url === '/api/joyobot-directions') {
-      return sendJson(res, 200, await planJoyobot(await readJson(req)));
+      return sendJson(res, 200, await planJoyobot(await readJson(req), owner));
     }
     if (req.method === 'POST' && req.url === '/api/auto-generate') {
-      return sendJson(res, 200, await autoGenerate(await readJson(req)));
+      return sendJson(res, 200, await autoGenerate(await readJson(req), owner));
     }
     if (req.method === 'POST' && req.url === '/api/chat') {
       return sendJson(res, 200, await groqChat(await readJson(req)));
@@ -1415,19 +1430,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, await editImage(await readJson(req)));
     }
     if (req.method === 'POST' && req.url === '/api/save-creative') {
-      return sendJson(res, 200, saveCreative(await readJson(req)));
+      return sendJson(res, 200, saveCreative(await readJson(req), owner));
     }
-    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res);
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, Boolean(owner));
     sendJson(res, 404, { error: 'Not found.' });
   } catch (error) {
     console.error(`[${new Date().toISOString()}]`, error.message);
     if (!res.headersSent) sendJson(res, error.status || 500, { error: error.message || 'Unexpected server error.' });
   }
-});
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Ad Multiplier Studio running at http://127.0.0.1:${PORT}`);
-  console.log(API_KEY
-    ? `OpenAI ready — analysis: ${ANALYSIS_MODEL}  image: ${IMAGE_MODEL}`
-    : 'WARNING: OPENAI_API_KEY not set — analysis and generation are locked.');
-});
+module.exports = handleRequest;
+
+if (require.main === module) {
+  if (process.env.RENDER === 'true') throw new Error('Run npm start from the repository root to enable hosted authentication.');
+  const server = http.createServer(handleRequest);
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`Ad Multiplier Studio running at http://127.0.0.1:${PORT}`);
+    console.log(API_KEY
+      ? `OpenAI ready — analysis: ${ANALYSIS_MODEL}  image: ${IMAGE_MODEL}`
+      : 'WARNING: OPENAI_API_KEY not set — analysis and generation are locked.');
+  });
+}
