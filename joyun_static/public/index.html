@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Turn one product video into two on-brand test static ad creatives.">
+  <meta name="description" content="Create Joyun campaign posters from a video, product photos or the catalog.">
   <meta name="theme-color" content="#ffffff">
   <title>Joyun Statics · AI Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -81,13 +81,19 @@
           <div class="frame-strip" id="frameStrip"></div>
           <div class="dna-grid" id="dnaGrid"></div>
           <section class="face-picker hidden" id="facePicker" aria-label="Choose the person for the aesthetic poster"><h3>Choose a person for the poster</h3><div class="face-options" id="faceOptions" role="group" aria-label="People found in the video"></div><p class="face-status" id="faceStatus" role="status">No person selected. Choose a face to continue.</p></section>
-          <div class="action-row output-actions"><button class="primary-button studio-button" id="generateButton">Generate 2 posters</button></div>
+          <fieldset class="poster-ratios" id="videoRatios">
+            <legend>Aspect ratios</legend>
+            <label><input type="checkbox" value="1:1" checked> 1:1 <span>Square</span></label>
+            <label><input type="checkbox" value="9:16"> 9:16 <span>Vertical</span></label>
+            <label><input type="checkbox" value="4:3"> 4:3 <span>Landscape</span></label>
+          </fieldset>
+          <div class="action-row output-actions"><button class="primary-button studio-button" id="generateButton">Generate 4 posters</button></div>
         </div>
       </section>
 
       <section class="panel" id="step3">
         <div class="panel-heading"><h2 class="section-title">Posters</h2><button class="ghost-button studio-button" id="backToAnalysis">View analysis</button></div>
-        <div class="generation-status" id="generationStatus"><span>0 / 2</span><div><i></i></div><p>Preparing creative set…</p></div>
+        <div class="generation-status" id="generationStatus"><span>0 / 4</span><div><i></i></div><p>Preparing creative set…</p></div>
         <section class="creative-copilot" id="creativeCopilot" aria-label="Creative copilot">
           <div class="copilot-heading">
             <div class="copilot-mark" aria-hidden="true">✦</div>
@@ -120,13 +126,12 @@
           <label>Brand <input id="genBrand" type="text" maxlength="60" value="Joyun" autocomplete="off"></label>
           <label>Product name <input id="genProduct" type="text" maxlength="120" placeholder="e.g. Centella HydraBright Whipped Cleanser" autocomplete="off" required></label>
           <label>Product details <textarea id="genDetails" rows="6" maxlength="2500" placeholder="Tagline, benefits, price and button text" required></textarea></label>
-          <label>Aspect ratio
-            <select id="genRatio">
-              <option value="1:1">1:1 · Square</option>
-              <option value="9:16">9:16 · Vertical</option>
-              <option value="both">Both · 1:1 and 9:16</option>
-            </select>
-          </label>
+          <fieldset class="poster-ratios" id="genRatios">
+            <legend>Aspect ratios</legend>
+            <label><input type="checkbox" value="1:1" checked> 1:1 <span>Square</span></label>
+            <label><input type="checkbox" value="9:16"> 9:16 <span>Vertical</span></label>
+            <label><input type="checkbox" value="4:3"> 4:3 <span>Landscape</span></label>
+          </fieldset>
           <label>Model look <span class="gen-hint">(AI-generated, fictional)</span>
             <select id="genModel">
               <option value="random" selected>Random Korean mix (new face every time)</option>
@@ -142,13 +147,13 @@
             <div class="gen-photo-list" id="genPhotoList"></div>
           </div>
           <div class="gen-photos">
-            <span class="gen-label">Reference poster <span class="gen-hint">(optional)</span></span>
+            <span class="gen-label">Reference poster <span class="gen-hint">(adds a fifth design per ratio)</span></span>
             <label class="attach-button gen-attach"><input id="genRefFile" type="file" accept="image/png,image/jpeg,image/webp" hidden><span>＋</span> Add reference poster</label>
             <div class="gen-photo-list" id="genRefList"></div>
           </div>
           <label>Extra direction <span class="gen-hint">(optional)</span><textarea id="genNotes" rows="2" maxlength="800" placeholder="e.g. mint and white palette, spring mood"></textarea></label>
           <button class="primary-button studio-button" id="genGenerate" type="submit">Generate 4 posters</button>
-          <p class="gen-cost" id="genCost">4 images and 3 layout checks per format, plus a text call when your details change. Uses your OpenAI credits.</p>
+          <p class="gen-cost" id="genCost">4 images per ratio. Uses OpenAI credits for images and analysis.</p>
         </form>
         <div class="gen-output">
           <p class="gen-status" id="genStatus" role="status">Add details and product photos to begin.</p>
@@ -167,12 +172,19 @@
             <label>Original price (₹) <input id="autoOriginal" type="number" min="0.01" max="999999.99" step="0.01" placeholder="Optional"></label>
             <label>New price (₹) <input id="autoOffer" type="number" min="0.01" max="999999.99" step="0.01" required></label>
           </div>
+          <fieldset class="poster-ratios" id="autoRatios">
+            <legend>Aspect ratios</legend>
+            <label><input type="checkbox" value="1:1" checked> 1:1 <span>Square</span></label>
+            <label><input type="checkbox" value="9:16"> 9:16 <span>Vertical</span></label>
+            <label><input type="checkbox" value="4:3"> 4:3 <span>Landscape</span></label>
+          </fieldset>
           <button class="primary-button studio-button" id="autoGenerate" type="submit" disabled>Generate 4 posters</button>
           <button class="secondary-button studio-button" id="joyobotAnalyze" type="button" disabled>Let Joyobot write captions</button>
           <p class="joyobot-feedback" id="joyobotStatus" role="status"></p>
           <button class="secondary-button studio-button hidden" id="autoReload" type="button">Reload catalog</button>
         </form>
         <div class="gen-output">
+          <section class="joyobot-plan hidden" id="autoProductProfile" aria-label="Official product profile" aria-live="polite"></section>
           <section class="joyobot-plan hidden" id="joyobotPlan" aria-labelledby="joyobotPlanTitle">
             <h2 id="joyobotPlanTitle" tabindex="-1">Joyobot captions</h2>
             <div class="joyobot-findings" id="joyobotFindings"></div>
@@ -205,8 +217,8 @@
   <div class="toast" id="toast" role="status"></div>
   <script src="/poster-text.js"></script>
   <script src="/api/animations/client.js"></script>
-  <script src="/app.js"></script>
   <script src="/static-layout.js"></script>
+  <script src="/app.js"></script>
   <script src="/generator.js"></script>
   <script src="/auto-generator.js"></script>
 </body>

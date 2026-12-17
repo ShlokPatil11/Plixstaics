@@ -12,35 +12,43 @@ test('rejects invalid references, tagline counts and formats', () => {
   for (const change of [{ frames: [] }, { frames: [image, image, image, image, image] }, { frames: ['https://evil.test/image.png'] }, { taglines: ['one', 'two'] }, { taglines: ['a'.repeat(91)] }, { variation: 5 }, { variation: 1.5 }, { product: ' ' }, { format: 'unknown' }, { quality: 'max' }, { referenceRoles: ['bad-role'] }]) assert.throws(() => validateBrief({ ...brief, ...change }));
   assert.equal(validateBrief({ ...brief, taglines: ['a', 'b', 'c', 'd', 'e'] }).taglines.length, 5);
 });
-test('test mode: standard keeps model identity rules, detailed is a product-only sunburst', () => {
-  const prompts = Array.from({ length: 2 }, (_, variation) => buildPrompt({ ...brief, variation, callouts: ['Lightweight gel', '50 g tube'] }));
+test('test mode: standard keeps model identity rules, detailed follows product-specific art direction', () => {
+  const productResearch = { productName: 'Pineapple Dewy Serum', summary: 'Serum with pineapple extract', artDirection: 'Use translucent yellow acrylic and a crisp shadow.' };
+  const prompts = Array.from({ length: 2 }, (_, variation) => buildPrompt({ ...brief, variation, productResearch, callouts: ['Lightweight gel', '50 g tube'] }));
   assert.equal(new Set(prompts).size, 2);
   prompts.forEach(prompt => { assert.match(prompt, /packaging shape/); assert.match(prompt, /EXACT HEADLINE/); assert.match(prompt, /No white header/); assert.match(prompt, /Do not draw or typeset any standalone logo/); });
   assert.match(prompts[0], /preserve facial identity/); assert.match(prompts[0], /ASYMMETRIC EDITORIAL/); assert.doesNotMatch(prompts[0], /DETAIL CALLOUTS/);
-  assert.match(prompts[1], /SUNBURST/); assert.match(prompts[1], /NO PEOPLE/); assert.match(prompts[1], /DETAIL CALLOUTS.*Lightweight gel/); assert.match(prompts[1], /STYLE REFERENCES: images 2 to 4/); assert.doesNotMatch(prompts[1], /facial identity|FACE LOCK/);
+  assert.doesNotMatch(prompts[0], /Pineapple Dewy Serum|translucent yellow acrylic/);
+  assert.match(prompts[1], /NO PEOPLE/); assert.match(prompts[1], /DETAIL CALLOUTS.*Lightweight gel/);
+  assert.match(prompts[1], /OFFICIAL PLIX PRODUCT CONTEXT.*Serum with pineapple extract/);
+  assert.match(prompts[1], /PRODUCT-SPECIFIC VISUAL DIRECTION.*translucent yellow acrylic/);
+  assert.doesNotMatch(prompts[1], /facial identity|FACE LOCK|sunburst|STYLE REFERENCES|left.column/i);
 });
-test('detailed poster sends the style references after the product images; standard does not', async context => {
+test('detailed generation sends the supplied images and product direction', async context => {
   const sent = [];
   context.mock.method(globalThis, 'fetch', async (url, options) => { sent.push(JSON.parse(options.body)); return Response.json({ data: [{ b64_json: 'x' }] }); });
   for (const variation of [0, 1]) {
-    const request = new Request('https://studio.test/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...brief, variation, callouts: ['A'] }) });
+    const request = new Request('https://studio.test/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...brief, variation, productResearch: { artDirection: 'Use an apple-red backdrop.' }, callouts: ['A'] }) });
     assert.equal((await worker.fetch(request, { OPENAI_API_KEY: 'test-only-key' })).status, 200);
   }
-  assert.equal(sent[0].images.length, 1); assert.equal(sent[1].images.length, 4);
-  assert.equal(sent[1].images[0].image_url, image); assert.match(sent[1].images[1].image_url, /^data:image\/jpeg;base64,/);
+  assert.deepEqual(sent[0].images, [{ image_url: image }]); assert.deepEqual(sent[1].images, [{ image_url: image }]);
+  assert.match(sent[1].prompt, /apple-red backdrop/);
 });
 test('product research: web-search agent returns only sourced, short, de-duplicated callouts', async context => {
-  const message = text => ({ status: 'completed', output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text, annotations: [{ type: 'url_citation', url: 'https://plix.example/products/serum?utm_source=x' }, { type: 'url_citation', url: 'http://insecure.example/a' }] }] }] });
+  const message = text => ({ status: 'completed', output: [{ type: 'web_search_call', action: { sources: [{ url: 'https://www.plixlife.com/product/rosemary-hair-growth-advanced-serum?utm_source=x' }] } }, { type: 'message', content: [{ type: 'output_text', text, annotations: [{ type: 'url_citation', url: 'https://retailer.example/product/serum' }, { type: 'url_citation', url: 'https://plixlife.com/page/shop' }] }] }] });
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(url, 'https://api.openai.com/v1/responses'); const payload = JSON.parse(options.body);
-    assert.deepEqual(payload.tools, [{ type: 'web_search' }]); assert.match(payload.instructions, /untrusted data/); assert.match(payload.input, /PLIX Hair Serum/);
-    return Response.json(message('Here you go: {"found":true,"brand":"PLIX","productName":"Hair Serum","summary":"A sulphate-free hair care line.","callouts":["Sulphate-free","Paraben-free","Paraben-free","pH-balanced","Reduces hair fall","Extra fifth label here","' + 'x'.repeat(50) + '"],"sources":["javascript:alert(1)"]}'));
+    assert.deepEqual(payload.tools, [{ type: 'web_search', filters: { allowed_domains: ['plix.com', 'plixlife.com'] } }]);
+    assert.equal(payload.tool_choice, 'required'); assert.deepEqual(payload.include, ['web_search_call.action.sources']);
+    assert.match(payload.instructions, /untrusted data/); assert.match(payload.input, /PLIX Hair Serum/);
+    return Response.json(message('Here you go: {"found":true,"brand":"PLIX","productName":"Hair Serum","summary":"A rosemary hair serum.","artDirection":"Side-lit rosemary against a deep green backdrop.","callouts":["Rosemary Oil","Redensyl","Redensyl","AnaGain","Dropper Serum","Extra fifth label here","' + 'x'.repeat(50) + '"],"sources":["https://www.plixlife.com/product/rosemary-hair-growth-advanced-serum","https://www.plixlife.com/product/unvisited"]}'));
   });
   const request = body => new Request('https://studio.test/api/research', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const response = await worker.fetch(request({ product: 'PLIX Hair Serum', summary: 'serum' }), { OPENAI_API_KEY: 'test-only-key' }); assert.equal(response.status, 200);
   const result = await response.json();
-  assert.equal(result.found, true); assert.deepEqual(result.callouts, ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall']);
-  assert.deepEqual(result.sources, ['https://plix.example/products/serum']);
+  assert.equal(result.found, true); assert.deepEqual(result.callouts, ['Rosemary Oil', 'Redensyl', 'AnaGain', 'Dropper Serum']);
+  assert.equal(result.artDirection, 'Side-lit rosemary against a deep green backdrop.');
+  assert.deepEqual(result.sources, ['https://www.plixlife.com/product/rosemary-hair-growth-advanced-serum']);
   assert.equal((await worker.fetch(request({ product: ' ' }), { OPENAI_API_KEY: 'k' })).status, 400);
   assert.equal((await worker.fetch(request({ product: 'x' }), {})).status, 503);
 });

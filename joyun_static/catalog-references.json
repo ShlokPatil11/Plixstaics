@@ -1,0 +1,40 @@
+{
+  "rose-pdrn-microneedle-serum": {
+    "title": "Rose PDRN Young & Fresh Microneedle Serum (4000 PPM)",
+    "type": "Serum",
+    "originalPrice": 1200,
+    "offerPrice": 999,
+    "description": "Joyun positions this serum for uneven skin texture and early signs of ageing. The catalog highlights smoother-looking skin, hydration, and firmness, and lists Rose PDRN, Peptide Cocktail 6 and spicules.",
+    "use": "Joyun shows dispensing a pea-sized amount from the precision nozzle and gently massaging it into the skin.",
+    "texture": "Opaque white, cream-like formula. Show small, distinct white dots where it is dispensed onto the cheek, with visible body. Do not depict transparent gel, oil, a clear streak, or glitter.",
+    "comparison": "Match the official paired portraits and their demonstrated smoother-looking skin texture and fuller-looking finish. Preserve the direction and degree of change shown in the source. Do not substitute a dull-to-glassy contrast.",
+    "media": {
+      "packshot": "https://joyun.in/cdn/shop/files/Coverimage_RosePDRNMicroneedleSerum_websitecarousal_6April26.jpg?v=1778063450",
+      "texture": "https://joyun.in/cdn/shop/files/C3_RosePDRNMicroneedleSerum_websitecarousal_6April26copy.jpg?v=1778063450",
+      "application": [
+        {
+          "url": "https://joyun.in/cdn/shop/files/Step_1_apply_c25a5715-7b19-44a1-88cc-cd7eda7b1d70.jpg?v=1778505570",
+          "label": "Official application — dispense"
+        },
+        {
+          "url": "https://joyun.in/cdn/shop/files/Step_2_massage_07d2dcd9-dcd9-4ac9-ae7c-e89c881787e6.jpg?v=1778505571",
+          "label": "Official application — massage"
+        },
+        {
+          "url": "https://joyun.in/cdn/shop/files/C9_RosePDRNMicroneedleSerum_websitecarousal_6April26.jpg?v=1778063450",
+          "label": "Official application guide"
+        }
+      ],
+      "comparison": [
+        {
+          "url": "https://joyun.in/cdn/shop/files/before_55a3b158-7d5e-43d6-8c96-f7a1e76fff9b.jpg?v=1776854047",
+          "label": "Official Before"
+        },
+        {
+          "url": "https://joyun.in/cdn/shop/files/after_3_489ba882-30dd-480a-97f3-212a43a542a9.jpg?v=1780396270",
+          "label": "Official After"
+        }
+      ]
+    }
+  }
+}

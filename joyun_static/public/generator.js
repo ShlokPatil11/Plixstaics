@@ -2,23 +2,35 @@
 // Poster text comes from Product details, with a default call to action.
 // Shares fonts, session store and helpers with app.js (loaded before this file).
 (() => {
-  const VARIANTS = STATIC_POSTER_VARIANTS;
-  const RATIOS = ['1:1', '9:16'];
-  function makeJobs(ratio) {
-    const ratios = ratio === 'both' ? RATIOS : [ratio];
-    return ratios.flatMap(format => VARIANTS.map(variant => ({ variant, ratio: format })));
-  }
+  const REFERENCE_LAYOUT_NAMES = {
+    'before-after': 'Before & after', application: 'Application', product: 'Product showcase', lifestyle: 'Lifestyle'
+  };
+  const REFERENCE_VARIANT = { id: 'reference', name: 'Reference-inspired poster' };
+  const VARIANTS = [...STATIC_POSTER_VARIANTS, REFERENCE_VARIANT];
   const MAX_PHOTOS = 3;
   const GEN_KEY = 'joyun-generator';
-  const g = { photos: [], refPoster: null, copy: null, copyKey: '', jobs: makeJobs('1:1'), busy: false };
+  const serverRunId = studioStatus.then(status => status.serverRunId || null, () => null);
+  const g = { photos: [], refPoster: null, copy: null, copyKey: '', jobs: makePosterJobs(['1:1']), reference: null, busy: false };
 
   const ui = {
     videoTab: $('#modeVideoTab'), genTab: $('#modeGenTab'), video: $('#videoMode'), gen: $('#generatorMode'),
     form: $('#genForm'), brand: $('#genBrand'), product: $('#genProduct'), details: $('#genDetails'),
-    model: $('#genModel'), notes: $('#genNotes'), ratio: $('#genRatio'), cost: $('#genCost'),
+    model: $('#genModel'), notes: $('#genNotes'), ratios: $('#genRatios'), cost: $('#genCost'),
     files: $('#genFiles'), photoList: $('#genPhotoList'), refFile: $('#genRefFile'), refList: $('#genRefList'), generate: $('#genGenerate'), status: $('#genStatus'),
     copy: $('#genCopy'), results: $('#genResults')
   };
+
+  function selectedJobs() {
+    return makePosterJobs(selectedPosterRatios(ui.ratios), g.refPoster ? VARIANTS : STATIC_POSTER_VARIANTS);
+  }
+
+  function refreshJobs() {
+    updateCount();
+    if (!g.jobs.some(job => job.result || job.error)) {
+      g.jobs = selectedJobs();
+      renderCards();
+    }
+  }
 
   // ── tabs ──────────────────────────────────────────────────────────────
   function showMode(mode) {
@@ -37,55 +49,92 @@
 
   // ── persistence (same store as the video flow, separate key) ─────────────
   let saveTimer = null;
+  let sessionWrite = Promise.resolve();
+  let projectRevision = 0;
   function scheduleSave() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, 700);
   }
   function save() {
     if (!g.photos.length && !ui.product.value.trim()) return;
-    return sessionStore.set(GEN_KEY, {
+    const snapshot = {
       version: 3,
-      fields: { brand: ui.brand.value, product: ui.product.value, details: ui.details.value, model: ui.model.value, notes: ui.notes.value, ratio: ui.ratio.value },
+      fields: { brand: ui.brand.value, product: ui.product.value, details: ui.details.value, model: ui.model.value, notes: ui.notes.value, ratios: selectedPosterRatios(ui.ratios) },
       photos: g.photos, refPoster: g.refPoster, copy: g.copy, copyKey: g.copyKey,
       jobs: g.jobs.map(({ variant, ratio, result, error }) => ({
         variant: variant.id, ratio, raw: result?.raw || null,
         product: result?.product, copy: result?.copy, protectedAreas: result?.protectedAreas,
-        skinComparison: result?.skinComparison, textureSource: result?.textureSource, error
+        skinComparison: result?.skinComparison, fullBleed: result?.fullBleed, referenceLayout: result?.referenceLayout, textureSource: result?.textureSource, error
       }))
+    };
+    sessionWrite = sessionWrite.then(async () => {
+      const runId = await serverRunId;
+      if (runId) await sessionStore.set(GEN_KEY, { ...snapshot, serverRunId: runId });
     });
+    return sessionWrite;
   }
   async function restore() {
-    const saved = await sessionStore.get(GEN_KEY);
-    if (!saved || ![2, 3].includes(saved.version)) return;
+    const revision = projectRevision;
+    const [runId, saved] = await Promise.all([serverRunId, sessionStore.get(GEN_KEY)]);
+    if (revision !== projectRevision || !runId || saved?.serverRunId !== runId || ![2, 3].includes(saved.version)) return;
     const f = saved.fields || {};
     ui.brand.value = f.brand || 'Joyun'; ui.product.value = f.product || ''; ui.details.value = f.details || '';
     ui.model.value = f.model || 'random'; ui.notes.value = f.notes || '';
-    if ([...RATIOS, 'both'].includes(f.ratio)) ui.ratio.value = f.ratio;
+    const savedRatios = f.ratios ?? (f.ratio === 'both' ? ['1:1', '9:16'] : [f.ratio || '1:1']);
+    restorePosterRatios(ui.ratios, savedRatios);
     g.photos = Array.isArray(saved.photos) ? saved.photos.slice(0, MAX_PHOTOS) : [];
     g.refPoster = typeof saved.refPoster === 'string' ? saved.refPoster : null;
     g.copy = saved.copy || null; g.copyKey = saved.copyKey || '';
     const previous = saved.version === 2
-      ? VARIANTS.map((variant, index) => ({ variant: variant.id, ratio: '1:1', raw: saved.raw?.[index], copy: g.copy, product: f.product }))
+      ? STATIC_POSTER_VARIANTS.map((variant, index) => ({ variant: variant.id, ratio: '1:1', raw: saved.raw?.[index], copy: g.copy, product: f.product }))
       : saved.jobs || [];
-    const ratios = RATIOS.filter(ratio => previous.some(job => job.ratio === ratio));
-    g.jobs = makeJobs(ratios.length === 2 ? 'both' : ratios[0] || ui.ratio.value);
+    const ratios = Object.keys(POSTER_HEIGHTS).filter(ratio => previous.some(job => job.ratio === ratio));
+    if (ratios.length) {
+      g.jobs = makePosterJobs(ratios, VARIANTS).filter(job => job.variant !== REFERENCE_VARIANT
+        || previous.some(item => item.ratio === job.ratio && item.variant === REFERENCE_VARIANT.id));
+    } else {
+      g.jobs = selectedJobs();
+    }
     await Promise.all(g.jobs.map(async job => {
       const item = previous.find(entry => entry.variant === job.variant.id && entry.ratio === job.ratio);
       if (!item) return;
       job.error = item.error;
       if (!item.raw || !item.copy) return;
       try {
-        const composed = await composeStaticPoster(item.raw, { ...item, ratio: job.ratio, variant: job.variant.id });
+        const composed = await composeStaticPoster(item.raw, { ...item, ratio: job.ratio, variant: displayVariant(job.variant, item) });
+        if (revision !== projectRevision) return;
         job.result = {
           raw: item.raw, product: item.product, copy: item.copy, protectedAreas: item.protectedAreas,
-          skinComparison: item.skinComparison, textureSource: item.textureSource, composed,
+          skinComparison: item.skinComparison, fullBleed: item.fullBleed, referenceLayout: item.referenceLayout, textureSource: item.textureSource, composed,
           motion: posterMotion(composed, job, { prepareAutomatically: false })
         };
       } catch { job.error = 'Could not restore this image. Regenerate to retry.'; }
     }));
+    if (revision !== projectRevision) return;
     renderPhotos(); renderRef(); renderCopy(); renderCards(); updateCount();
     if (g.jobs.some(job => job.result)) setStatus('Restored your previous generator session.');
   }
+
+  function resetProject() {
+    if (ui.genTab.getAttribute('aria-selected') !== 'true') return;
+    if (g.busy) {
+      toast('Wait for the current poster generation to finish.');
+      return;
+    }
+    projectRevision++;
+    clearTimeout(saveTimer);
+    sessionWrite = sessionWrite.then(() => sessionStore.del(GEN_KEY));
+    for (const job of g.jobs) {
+      if (job.result?.motion) job.result.motion.dataset.cancelled = 'true';
+    }
+    ui.form.reset();
+    Object.assign(g, { photos: [], refPoster: null, copy: null, copyKey: '', reference: null });
+    g.jobs = selectedJobs();
+    renderPhotos(); renderRef(); renderCopy(); renderCards(); updateCount();
+    setStatus('Add details and product photos to begin.');
+    ui.product.focus();
+  }
+  $('#newProject').addEventListener('click', resetProject);
 
   // ── product photos ─────────────────────────────────────────────────────
   function readPhoto(file) {
@@ -116,33 +165,53 @@
     ui.files.disabled = g.photos.length >= MAX_PHOTOS;
   }
   ui.files.addEventListener('change', async event => {
+    const revision = projectRevision;
     const files = [...event.target.files]; event.target.value = '';
     const problems = [];
     for (const file of files) {
       if (g.photos.length >= MAX_PHOTOS) { problems.push(`Up to ${MAX_PHOTOS} photos.`); break; }
-      try { g.photos.push(await readPhoto(file)); } catch (error) { problems.push(error.message); }
+      try {
+        const photo = await readPhoto(file);
+        if (revision !== projectRevision) return;
+        g.photos.push(photo);
+      } catch (error) {
+        if (revision !== projectRevision) return;
+        problems.push(error.message);
+      }
     }
     renderPhotos(); scheduleSave();
     if (problems.length) setStatus(problems.join(' '), true);
   });
 
-  // ── optional reference poster: the posters are made similar to it ─────────────
+  // ── optional reference poster ─────────────────────────────────────────
   function renderRef() {
     ui.refList.replaceChildren();
     if (g.refPoster) {
       const box = document.createElement('div'); box.className = 'gen-photo';
       const img = document.createElement('img'); img.src = g.refPoster; img.alt = 'Reference poster';
       const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', 'Remove reference poster');
-      remove.addEventListener('click', () => { g.refPoster = null; renderRef(); scheduleSave(); });
+      remove.addEventListener('click', () => {
+        g.refPoster = null;
+        g.reference = null;
+        renderRef(); refreshJobs(); scheduleSave();
+        setStatus('Reference removed. The next batch will have four posters per ratio.');
+      });
       box.append(img, remove); ui.refList.append(box);
     }
     ui.refFile.disabled = Boolean(g.refPoster);
   }
   ui.refFile.addEventListener('change', async event => {
+    const revision = projectRevision;
     const file = event.target.files[0]; event.target.value = '';
     if (!file) return;
-    try { g.refPoster = await readPhoto(file); renderRef(); scheduleSave(); setStatus('Reference poster added. The next batch will be made similar to it.'); }
-    catch (error) { setStatus(error.message, true); }
+    try {
+      const poster = await readPhoto(file);
+      if (revision !== projectRevision) return;
+      g.refPoster = poster;
+      renderRef(); refreshJobs(); scheduleSave();
+      setStatus('Reference added. The next batch will include a reference-inspired poster for each ratio.');
+    }
+    catch (error) { if (revision === projectRevision) setStatus(error.message, true); }
   });
 
   // ── the copy that was read from the details ────────────────────────────────
@@ -172,19 +241,16 @@
 
   for (const field of [ui.brand, ui.product, ui.details, ui.model, ui.notes]) field.addEventListener('input', scheduleSave);
   ui.model.addEventListener('change', scheduleSave);
-  ui.ratio.addEventListener('change', () => {
-    updateCount();
-    if (!g.jobs.some(job => job.result || job.error)) {
-      g.jobs = makeJobs(ui.ratio.value);
-      renderCards();
-    }
+  ui.ratios.addEventListener('change', () => {
+    refreshJobs();
     scheduleSave();
   });
 
   function updateCount() {
-    const count = makeJobs(ui.ratio.value).length;
-    ui.generate.textContent = `Generate ${count} posters`;
-    ui.cost.textContent = `${count} image generations and ${count / VARIANTS.length * 3} layout checks, plus a text call when your details change. Uses your OpenAI credits.`;
+    const count = selectedJobs().length;
+    ui.generate.disabled = g.busy || !count;
+    ui.generate.textContent = count ? `Generate ${count} posters` : 'Generate posters';
+    ui.cost.textContent = count ? `${count} images. Uses OpenAI credits for images and analysis.` : 'Select at least one aspect ratio.';
   }
 
   function download(job) {
@@ -198,16 +264,21 @@
     postJson('/api/save-creative', { image: item.composed, index: VARIANTS.indexOf(job.variant) + 1, slug }).catch(() => {});
   }
 
+  function displayVariant(variant, artwork) {
+    return variant === REFERENCE_VARIANT && artwork.referenceLayout === 'before-after' ? 'before-after' : variant.id;
+  }
+
   function renderCards(activeJob) {
     ui.results.replaceChildren();
     g.jobs.forEach(job => {
       const { variant, ratio, result, error } = job;
       const title = variant.id === 'before-after' && result && !result.skinComparison
         ? 'Before & after · application' : variant.name;
-      const name = `${title} · ${ratio}`;
+      const layout = variant === REFERENCE_VARIANT && REFERENCE_LAYOUT_NAMES[result?.referenceLayout];
+      const name = [title, layout, ratio].filter(Boolean).join(' · ');
       const card = document.createElement('article'); card.className = 'gen-card';
       const preview = document.createElement('div'); preview.className = 'gen-preview';
-      preview.style.aspectRatio = ratio === '9:16' ? '9 / 16' : '1';
+      setPosterPreviewRatio(preview, ratio);
       if (result) {
         const img = document.createElement('img'); img.src = result.composed; img.alt = name; preview.append(img);
       } else {
@@ -247,7 +318,17 @@
     if (!product) throw new Error('Add the product name.');
     if (!details) throw new Error('Add the product details, such as the tagline, before/after and price.');
     if (!g.photos.length) throw new Error('Add at least one product photo.');
-    return { brand: ui.brand.value.trim() || 'Joyun', product, details, notes: ui.notes.value.trim(), modelLook: ui.model.value, productImages: [...g.photos], referenceImage: g.refPoster || '' };
+    return { brand: ui.brand.value.trim() || 'Joyun', product, details, notes: ui.notes.value.trim(), modelLook: ui.model.value, productImages: [...g.photos] };
+  }
+
+  async function analyzeReference({ brand, product, details, notes }, referenceImage) {
+    const context = JSON.stringify({ brand, product, details, notes });
+    if (g.reference?.image !== referenceImage || g.reference.context !== context) {
+      setStatus('Analyzing the reference for poster five…');
+      const analysis = await postJson('/api/static-reference', { brand, product, details, notes, referenceImage });
+      g.reference = { image: referenceImage, context, analysis };
+    }
+    return g.reference.analysis;
   }
 
   async function run(retries) {
@@ -255,9 +336,15 @@
     if (!state.configured) { toast('Connect OpenAI first.'); return; }
     let body;
     try { body = inputs(); } catch (error) { setStatus(error.message, true); return; }
-    const jobs = retries || makeJobs(ui.ratio.value);
+    const jobs = retries || selectedJobs();
+    const referenceImage = g.refPoster;
+    if (jobs.some(job => job.variant === REFERENCE_VARIANT) && !referenceImage) {
+      setStatus('Add a reference poster to regenerate this design.', true);
+      return;
+    }
+    if (!jobs.length) return;
     if (!retries && g.jobs.some(job => job.result) && !confirm('Replace the current posters? This runs a new paid batch.')) return;
-    g.busy = true; state.working++; ui.generate.disabled = true; ui.ratio.disabled = true;
+    g.busy = true; state.working++; ui.generate.disabled = true; ui.ratios.disabled = true;
     renderCards();
     try {
       const key = `${body.product}
@@ -268,6 +355,7 @@ ${body.details}`;
         g.copyKey = key;
       }
       renderCopy();
+      let referenceAnalysis;
       if (!retries) {
         for (const job of g.jobs) if (job.result?.motion) job.result.motion.dataset.cancelled = 'true';
         g.jobs = jobs;
@@ -275,18 +363,25 @@ ${body.details}`;
       for (const job of jobs) {
         const { variant, ratio } = job;
         job.error = null; renderCards(job);
-        setStatus(`Generating ${variant.name.toLowerCase()} · ${ratio}… keep this page open.`);
         try {
-          const result = await postJson('/api/static-generate', { ...body, variant: variant.id, ratio });
+          const payload = { ...body, variant: variant.id, ratio };
+          if (variant === REFERENCE_VARIANT) {
+            referenceAnalysis ??= analyzeReference(body, referenceImage);
+            payload.referenceAnalysis = await referenceAnalysis;
+            payload.referenceImage = referenceImage;
+          }
+          setStatus(`Generating ${variant.name.toLowerCase()} · ${ratio}… keep this page open.`);
+          const result = await postJson('/api/static-generate', payload);
+          const copy = variant === REFERENCE_VARIANT ? { ...g.copy, before: '', after: '' } : g.copy;
           const composed = await composeStaticPoster(result.image, {
-            ratio, variant: variant.id, copy: g.copy, product: body.product,
-            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison
+            ratio, variant: displayVariant(variant, result), copy, product: body.product,
+            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison, fullBleed: result.fullBleed
           });
           if (job.result?.motion) job.result.motion.dataset.cancelled = 'true';
           const motion = posterMotion(composed, job);
           job.result = {
-            raw: result.image, composed, motion, product: body.product, copy: g.copy,
-            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison, textureSource: result.textureSource
+            raw: result.image, composed, motion, product: body.product, copy,
+            protectedAreas: result.protectedAreas ?? null, skinComparison: result.skinComparison, fullBleed: result.fullBleed, referenceLayout: result.referenceLayout, textureSource: result.textureSource
           };
         } catch (error) { job.error = error.message; }
       }
@@ -297,7 +392,7 @@ ${body.details}`;
     } catch (error) {
       setStatus(error.message, true);
     } finally {
-      g.busy = false; state.working--; ui.generate.disabled = false; ui.ratio.disabled = false; renderCards(); save();
+      g.busy = false; state.working--; ui.ratios.disabled = false; updateCount(); renderCards(); save();
     }
   }
   ui.form.addEventListener('submit', event => {

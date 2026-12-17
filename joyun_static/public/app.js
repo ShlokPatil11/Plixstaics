@@ -13,6 +13,7 @@ const state = {
   faceLock: null,
   pickedFaceId: null,
   generated: [],
+  videoGenerating: false,
   editTarget: null,
   editAttachments: [],
   editMessages: [],
@@ -41,6 +42,7 @@ const el = {
   faceOptions: $('#faceOptions'),
   faceStatus: $('#faceStatus'),
   generateButton: $('#generateButton'),
+  ratios: $('#videoRatios'),
   generationStatus: $('#generationStatus'),
   creativeGrid: $('#creativeGrid'),
   copilotTarget: $('#copilotTarget'),
@@ -119,6 +121,7 @@ function saveSession() {
     frames: state.frames,
     analysis: state.analysis,
     faces: state.faces,
+    ratios: selectedPosterRatios(el.ratios),
     faceLockId: state.faceLock?.id || null,
     generated: state.generated.map(item => ({ concept: item.concept, image: item.image || '', ready: Boolean(item.ready), savedFile: item.savedFile || '' }))
   });
@@ -138,6 +141,7 @@ async function restoreSession() {
   state.faces = Array.isArray(saved.faces) ? saved.faces : [];
   state.faceLock = null;
   state.pickedFaceId = null;
+  if (saved.ratios) restorePosterRatios(el.ratios, saved.ratios);
   if (saved.faceLockId) selectFace(saved.faceLockId, false);
   renderAnalysis();
   const items = Array.isArray(saved.generated) ? saved.generated : [];
@@ -154,14 +158,14 @@ async function restoreSession() {
         Object.assign(state.generated[index], { image: item.image, ready: true, savedFile: item.savedFile });
         preview.querySelector('img').src = item.image;
         card.querySelector('[data-action="download"]').disabled = false;
-        refreshDetailedPreview(index);
+        refreshCanvasPreview(index);
       } else {
         preview.classList.add('failed');
       }
     });
     const done = state.generated.filter(item => item.ready).length;
-    el.generationStatus.querySelector('span').textContent = `${done} / ${TEST_POSTER_COUNT}`;
-    el.generationStatus.querySelector('i').style.width = `${done * 100 / TEST_POSTER_COUNT}%`;
+    el.generationStatus.querySelector('span').textContent = `${done} / ${items.length}`;
+    el.generationStatus.querySelector('i').style.width = `${done * 100 / items.length}%`;
     el.generationStatus.querySelector('p').textContent = done === items.length ? 'Creative set complete (restored)' : 'Some posters did not finish. Use ↻ to regenerate them.';
     if (done) el.exportBar.classList.remove('hidden');
     switchStep(3);
@@ -171,10 +175,12 @@ async function restoreSession() {
   toast('Restored your previous session. The video file itself is not stored.');
 }
 
+const studioStatus = fetch('/api/status').then(response => response.json());
+
 async function initialize() {
   try {
     const [status, ref1, ref2, ref3] = await Promise.all([
-      fetch('/api/status').then(r => r.json()),
+      studioStatus,
       loadAsDataUrl('/assets/style-reference-1.jpeg'),
       loadAsDataUrl('/assets/style-reference-2.jpeg'),
       loadAsDataUrl('/assets/style-reference-3.jpeg').catch(() => null)
@@ -207,6 +213,7 @@ function formatDuration(seconds) {
 }
 
 function setVideo(file) {
+  if (state.videoGenerating || state.editBusy || state.generated.some(item => item.busy)) return;
   if (!file || !file.type.startsWith('video/')) {
     toast('Please choose an MP4, MOV or WebM video.');
     return;
@@ -253,6 +260,7 @@ function setServerVideo(name) {
 }
 
 function clearVideo() {
+  if (state.videoGenerating || state.editBusy || state.generated.some(item => item.busy)) return;
   if (state.videoUrl.startsWith('blob:')) URL.revokeObjectURL(state.videoUrl);
   state.videoFile = null;
   state.videoUrl = '';
@@ -322,10 +330,6 @@ async function extractFrames() {
   return frames;
 }
 
-// TEST PHASE: every generation costs credits, so only 2 posters are made (1 aesthetic + 1 detailed).
-// Raise this and re-add concepts in server.js to restore the full set.
-const TEST_POSTER_COUNT = 2;
-
 const demoAnalysis = {
   brand: 'Joyun',
   product: 'Joyun skincare treatment',
@@ -357,6 +361,7 @@ async function postJson(url, body) {
 }
 
 async function runAnalysis() {
+  if (state.videoGenerating || state.editBusy || state.generated.some(item => item.busy)) return;
   if (!state.videoFile) return;
   if (!state.configured) {
     toast('Connect OpenAI first—screenshot fallback has been disabled.');
@@ -394,7 +399,7 @@ function resetFaces() {
   state.faceLock = null;
   state.pickedFaceId = null;
   if (el.facePicker) { el.facePicker.classList.add('hidden'); el.faceOptions.replaceChildren(); }
-  if (el.generateButton) el.generateButton.disabled = false;
+  updateVideoGenerateButton();
 }
 
 // Crop each detected face (with padding so hair and chin are kept) from its sampled frame.
@@ -442,7 +447,7 @@ function selectFace(id, render = true) {
 function renderFacePicker() {
   const several = state.faces.length > 1;
   el.facePicker.classList.toggle('hidden', !several);
-  el.generateButton.disabled = several && !state.faceLock;
+  updateVideoGenerateButton();
   if (!several) return;
   el.faceOptions.replaceChildren();
   state.faces.forEach(face => {
@@ -463,7 +468,7 @@ function renderFacePicker() {
     el.faceOptions.append(button);
   });
   el.faceStatus.textContent = state.faceLock
-    ? 'Face locked. This person is the identity reference for the aesthetic poster. The detailed poster is product-only.'
+    ? 'Face locked. The posters that show a person will use this reference.'
     : 'No person selected. Choose a face to continue.';
 }
 
@@ -485,7 +490,7 @@ function renderAnalysis() {
     <article class="dna-card"><span>CLAIM GUARDRAILS</span><h3>Observed only</h3><p>${escapeHtml(claims)}</p></article>
     <article class="dna-card"><span>SOURCE CLEANUP</span><h3>Captions removed</h3><p>${escapeHtml(cleanup)}</p></article>
     <article class="dna-card"><span>VISUAL SYSTEM</span><h3>${escapeHtml(a.fontDirection)}</h3><div class="swatches">${(a.palette || []).map(color => `<i style="background:${escapeHtml(color)}" title="${escapeHtml(color)}"></i>`).join('')}</div></article>
-    <article class="dna-card"><span>CAMPAIGN PLAN</span><h3>Two test angles (aesthetic + detailed)</h3><p>${(a.concepts || []).map(c => escapeHtml(c.name)).join(' · ')}</p></article>`;
+    <article class="dna-card"><span>CAMPAIGN PLAN</span><h3>Four posters per ratio</h3><p>Aesthetic hero · Detailed story · Application · Before & after</p></article>`;
 }
 
 const placements = [
@@ -605,7 +610,7 @@ function fitCreativeCopy(article) {
   if (!preview?.clientWidth || !copy || !focus) return;
 
   const width = preview.clientWidth;
-  const placement = placements[Number(article.dataset.index || 0) % placements.length];
+  const placement = placements[Number(article.dataset.treatment || 0)];
   const maxHeight = preview.clientHeight * placement.height;
   const big = article.dataset.concept === 'detailed';
   let leadSize = big ? Math.min(46, width * .07) : Math.min(34, width * .052);
@@ -640,14 +645,23 @@ function formatPrice(val) {
   return s;
 }
 
+function videoUsesCanvas(concept) {
+  return ['detailed', 'application', 'before-after'].includes(concept.id);
+}
+
+function videoTreatment(concept) {
+  return Math.max(0, ['lineup', 'detailed', 'application', 'before-after'].indexOf(concept.id));
+}
+
 function createCreativeCard(concept, index) {
   const article = document.createElement('article');
-  const treatment = typeTreatments[index % typeTreatments.length];
-  const textColors = readableTextColors(getProductTextColors(index), getBrandGradient(index, concept));
-  const brandGradient = getBrandGradient(index, concept);
-  const position = placements[index % placements.length];
+  const treatmentIndex = videoTreatment(concept);
+  const treatment = typeTreatments[treatmentIndex];
+  const textColors = readableTextColors(getProductTextColors(treatmentIndex), getBrandGradient(treatmentIndex, concept));
+  const brandGradient = getBrandGradient(treatmentIndex, concept);
+  const position = placements[treatmentIndex];
   article.dataset.concept = concept.id || '';
-  article.className = `creative-card ${treatment.className}${concept.id === 'detailed' ? ' composed-preview' : ''}`;
+  article.className = `creative-card ${treatment.className}${videoUsesCanvas(concept) ? ' composed-preview' : ''}`;
   article.style.setProperty('--product-primary', textColors.primary);
   article.style.setProperty('--product-accent', textColors.accent);
   article.style.setProperty('--product-outline', textColors.outline);
@@ -658,27 +672,29 @@ function createCreativeCard(concept, index) {
   article.style.setProperty('--copy-width', `${position.width * 100}%`);
   article.style.setProperty('--copy-height', `${position.height * 100}%`);
   article.dataset.index = index;
+  article.dataset.treatment = treatmentIndex;
   const placeholder = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${brandGradient.from}"/><stop offset="1" stop-color="${brandGradient.to}"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/><circle cx="760" cy="400" r="230" fill="#fff" opacity=".17"/><rect x="110" y="650" width="800" height="140" rx="70" fill="#fff" opacity=".13"/></svg>`)}`;
   state.generated[index] = { image: '', concept: { ...concept }, ready: false };
   const priceDisplay = formatPrice(concept.price);
   article.innerHTML = `
     <div class="creative-preview loading">
       <img src="${placeholder}" alt="${escapeHtml(concept.name)} visual">
-      <span class="recomposed-badge ${position.badge}">AI RECOMPOSED</span>
-      <div class="creative-copy ${position.copy}"><h3>${headlineMarkup(concept)}</h3>${concept.id === 'detailed' ? '' : `<p>${escapeHtml(concept.support)}</p>`}</div>
-      ${concept.id === 'detailed' ? '' : `<div class="cta-pill ${position.cta}">${priceDisplay ? `<span>${escapeHtml(priceDisplay)}</span>` : ''}<b>${escapeHtml(concept.cta || 'SHOP NOW')}</b></div>`}
+      ${concept.id === 'before-after' ? '' : `<span class="recomposed-badge ${position.badge}">AI RECOMPOSED</span>`}
+      <div class="creative-copy ${position.copy}"><h3>${headlineMarkup(concept)}</h3>${videoUsesCanvas(concept) ? '' : `<p>${escapeHtml(concept.support)}</p>`}</div>
+      ${videoUsesCanvas(concept) ? '' : `<div class="cta-pill ${position.cta}">${priceDisplay ? `<span>${escapeHtml(priceDisplay)}</span>` : ''}<b>${escapeHtml(concept.cta || 'SHOP NOW')}</b></div>`}
     </div>
     <div class="creative-body">
-      <header><strong>${escapeHtml(concept.name)}</strong><div class="card-actions"><button type="button" class="ai-edit-button" data-action="edit" title="Edit with AI"><span>✦</span> Edit with AI</button><button type="button" data-action="retry" title="Regenerate">↻</button><button type="button" data-action="download" title="Download PNG" disabled>↓</button></div></header>
+      <header><strong>${escapeHtml(concept.name)} · ${escapeHtml(concept.ratio || '1:1')}</strong><div class="card-actions"><button type="button" class="ai-edit-button" data-action="edit" title="Edit with AI"><span>✦</span> Edit with AI</button><button type="button" data-action="retry" title="Regenerate">↻</button><button type="button" data-action="download" title="Download PNG" disabled>↓</button></div></header>
       <input aria-label="Headline" value="${escapeHtml(concept.headline)}" maxlength="48">
     </div>`;
+  setPosterPreviewRatio(article.querySelector('.creative-preview'), concept.ratio || '1:1');
   const input = article.querySelector('input');
   input.addEventListener('input', () => {
     state.generated[index].concept.headline = input.value;
     scheduleSave();
     article.querySelector('.creative-copy h3').innerHTML = headlineMarkup(state.generated[index].concept);
     fitCreativeCopy(article);
-    if (concept.id === 'detailed') { clearTimeout(input.refreshTimer); input.refreshTimer = setTimeout(() => refreshDetailedPreview(index), 300); }
+    if (videoUsesCanvas(concept)) { clearTimeout(input.refreshTimer); input.refreshTimer = setTimeout(() => refreshCanvasPreview(index), 300); }
   });
   article.querySelector('[data-action="edit"]').addEventListener('click', () => selectEditTarget(index));
   article.querySelector('[data-action="retry"]').addEventListener('click', () => generateOne(index, article, true));
@@ -744,7 +760,7 @@ async function applyCopilotEdit() {
   const index = state.editTarget;
   const item = state.generated[index];
   const instruction = el.copilotPrompt.value.trim();
-  if (!item?.ready || !instruction || state.editBusy) return;
+  if (!item?.ready || !instruction || state.editBusy || state.videoGenerating || item.busy) return;
   state.editBusy = true;
   refreshCopilot();
   const card = $(`.creative-card[data-index="${index}"]`);
@@ -766,17 +782,17 @@ async function applyCopilotEdit() {
     pending.querySelector('p').innerHTML = `<span class="typing">${escapeHtml(chat.reply)}<i></i><i></i><i></i></span>`;
     preview.classList.add('editing');
     const result = await postJson('/api/edit-image', {
-      image: item.image, instruction: chat.editInstruction || instruction,
+      image: item.image, ratio: item.concept.ratio, instruction: chat.editInstruction || instruction,
       references: state.editAttachments.map(file => file.dataUrl), concept: item.concept, analysis: state.analysis
     });
     item.image = result.image;
     scheduleSave();
     card.querySelector('.creative-preview img').src = result.image;
-    refreshDetailedPreview(index);
+    refreshCanvasPreview(index);
     pending.querySelector('p').innerHTML = `Done — I updated <b>${escapeHtml(item.concept.name)}</b>. The product-matched typography remains editable and unchanged.`;
     try {
       const composed = await composeCreative(index);
-      await postJson('/api/save-creative', { image: composed, index: index + 1, slug: `${state.analysis?.brand || 'brand'}-${item.concept.id || index + 1}` });
+      await postJson('/api/save-creative', { image: composed, index: index + 1, slug: videoPosterSlug(item.concept) });
     } catch (saveError) { console.error('Could not save edited creative', saveError); }
     el.copilotPrompt.value = '';
     state.editAttachments = [];
@@ -791,7 +807,20 @@ async function applyCopilotEdit() {
   }
 }
 
+function updateVideoGenerateButton() {
+  const count = selectedPosterRatios(el.ratios).length * STATIC_POSTER_VARIANTS.length;
+  el.generateButton.textContent = count ? `Generate ${count} posters` : 'Select an aspect ratio';
+  el.generateButton.disabled = state.videoGenerating || !count || (state.faces.length > 1 && !state.faceLock);
+}
+
+function videoPosterSlug(concept) {
+  const brand = (state.analysis?.brand || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  return `${brand}-${concept.id}-${(concept.ratio || '1:1').replace(':', 'x')}`;
+}
+
 async function runGeneration() {
+  const ratios = selectedPosterRatios(el.ratios);
+  if (!ratios.length || state.videoGenerating || state.editBusy || state.generated.some(item => item.busy)) return;
   if (state.faces.length > 1 && !state.faceLock) {
     toast('Choose which person should appear, then generate.');
     el.facePicker.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -803,45 +832,67 @@ async function runGeneration() {
     return;
   }
   switchStep(3);
-  const concepts = (state.analysis?.concepts || demoAnalysis.concepts).slice(0, TEST_POSTER_COUNT);
-  while (concepts.length < TEST_POSTER_COUNT) concepts.push({ ...demoAnalysis.concepts[concepts.length] });
+  const [lineup, detailed] = demoAnalysis.concepts.map(fallback =>
+    state.analysis?.concepts?.find(concept => concept.id === fallback.id) || fallback);
+  const concepts = [
+    lineup, detailed,
+    { ...lineup, id: 'application', name: STATIC_POSTER_VARIANTS[2].name },
+    { ...lineup, id: 'before-after', name: STATIC_POSTER_VARIANTS[3].name }
+  ];
   state.generated = [];
   state.editTarget = null;
   state.editAttachments = [];
   state.editMessages = [];
   el.creativeGrid.innerHTML = '';
   el.exportBar.classList.add('hidden');
-  concepts.forEach((concept, index) => el.creativeGrid.append(createCreativeCard(concept, index)));
+  for (const ratio of ratios) {
+    for (const concept of concepts) el.creativeGrid.append(createCreativeCard({ ...concept, ratio }, state.generated.length));
+  }
   await generateAll();
 }
 
-// The detailed poster's typography is drawn on canvas (poster-text.js), so its preview is the real composed poster.
-async function refreshDetailedPreview(index) {
+// Canvas-composed variants use the same typography in preview and export.
+async function refreshCanvasPreview(index) {
   const item = state.generated[index];
-  if (!item?.ready || item.concept.id !== 'detailed') return;
-  const card = $$('.creative-card')[index];
-  if (!card) return;
-  try { card.querySelector('.creative-preview img').src = await composeCreative(index); } catch (error) { console.error('Could not compose preview', error); }
+  if (!item?.ready || !videoUsesCanvas(item.concept)) return;
+  const preview = el.creativeGrid.children[index]?.querySelector('.creative-preview img');
+  if (!preview) return;
+  const { headline } = item.concept;
+  const { image } = item;
+  try {
+    const composed = await composeCreative(index);
+    if (headline === item.concept.headline && image === item.image) preview.src = composed;
+  } catch (error) { console.error('Could not compose preview', error); }
+}
+
+function updateVideoProgress() {
+  const total = state.generated.length;
+  const ready = state.generated.filter(item => item.ready).length;
+  el.generationStatus.querySelector('span').textContent = `${ready} / ${total}`;
+  el.generationStatus.querySelector('i').style.width = `${ready * 100 / total}%`;
+  el.generationStatus.querySelector('p').textContent = ready === total ? 'Creative set complete'
+    : state.videoGenerating ? 'Generating posters…' : 'Review failed posters to retry.';
 }
 
 async function generateAll() {
-  const cards = $$('.creative-card');
-  let complete = 0;
-  const update = () => {
-    el.generationStatus.querySelector('span').textContent = `${complete} / ${TEST_POSTER_COUNT}`;
-    el.generationStatus.querySelector('i').style.width = `${complete * 100 / TEST_POSTER_COUNT}%`;
-    el.generationStatus.querySelector('p').textContent = complete < TEST_POSTER_COUNT ? 'Preserving product and model continuity…' : 'Creative set complete';
-  };
-  update();
+  if (state.videoGenerating || state.editBusy || state.generated.some(item => item.busy) || !state.generated.length) return;
+  const cards = [...el.creativeGrid.children];
+  const regenerate = $('#regenerateAll');
+  state.videoGenerating = true;
   state.working++;
+  el.ratios.disabled = true;
+  regenerate.disabled = true;
+  updateVideoGenerateButton();
+  updateVideoProgress();
   try {
-    for (let i = 0; i < cards.length; i++) {
-      await generateOne(i, cards[i], false);
-      complete++;
-      update();
-    }
+    for (const [index, card] of cards.entries()) await generateOne(index, card, false);
   } finally {
     state.working--;
+    state.videoGenerating = false;
+    el.ratios.disabled = false;
+    regenerate.disabled = false;
+    updateVideoGenerateButton();
+    updateVideoProgress();
   }
   el.exportBar.classList.remove('hidden');
 }
@@ -866,39 +917,44 @@ async function cropProduct() {
 }
 
 async function generateOne(index, card, manual) {
+  const item = state.generated[index];
+  if (!item || item.busy || (manual && (state.videoGenerating || state.editBusy))) return;
+  item.busy = true;
+  if (manual) state.working++;
   const preview = card.querySelector('.creative-preview');
   const previousMotion = card.querySelector('.poster-motion');
-  if (previousMotion) {
-    previousMotion.dataset.cancelled = 'true';
-    previousMotion.remove();
-  }
   preview.classList.add('loading');
   preview.classList.remove('failed');
+  preview.removeAttribute('title');
   try {
     // Send ALL frames so the model has the best chance of finding the product
     const selectedFrames = state.frames.filter(Boolean);
-    const productCrop = state.generated[index].concept.id === 'detailed' ? await cropProduct().catch(() => null) : null;
+    const productCrop = videoUsesCanvas(item.concept) ? await cropProduct().catch(() => null) : null;
     const result = await postJson('/api/generate', {
       productCrop,
+      ratio: item.concept.ratio,
       sourceFrames: selectedFrames,
       styleRefs: state.styleRefs,
       concept: state.generated[index].concept,
       analysis: state.analysis,
-      // Face lock: aesthetic poster only. The detailed poster is product-only.
       faceLock: state.faceLock && state.generated[index].concept.id !== 'detailed' ? state.faceLock : null
     });
-    state.generated[index].image = result.image;
-    state.generated[index].ready = true;
+    if (previousMotion) {
+      previousMotion.dataset.cancelled = 'true';
+      previousMotion.remove();
+    }
+    item.image = result.image;
+    item.ready = true;
     card.querySelector('.creative-preview img').src = result.image;
     card.querySelector('[data-action="download"]').disabled = false;
-    refreshDetailedPreview(index);
+    refreshCanvasPreview(index);
     try {
       const composed = await composeCreative(index);
-      if (window.PosterMotion) card.append(window.PosterMotion(composed, 'joyun-' + state.generated[index].concept.id));
+      if (window.PosterMotion) card.append(window.PosterMotion(composed, videoPosterSlug(item.concept)));
       const saved = await postJson('/api/save-creative', {
         image: composed,
         index: index + 1,
-        slug: `${state.analysis?.brand || 'brand'}-${state.generated[index].concept.id || index + 1}`
+        slug: videoPosterSlug(item.concept)
       });
       state.generated[index].savedFile = saved.filename;
     } catch (saveError) {
@@ -907,11 +963,14 @@ async function generateOne(index, card, manual) {
   } catch (error) {
     console.error(error);
     preview.classList.add('failed');
-    state.generated[index].ready = false;
-    card.querySelector('[data-action="download"]').disabled = true;
+    preview.title = error.message;
+    card.querySelector('[data-action="download"]').disabled = !item.ready;
     toast(`Creative ${index + 1}: ${error.message}`);
   } finally {
+    item.busy = false;
+    if (manual) state.working--;
     preview.classList.remove('loading');
+    updateVideoProgress();
     scheduleSave();
   }
 }
@@ -952,21 +1011,30 @@ async function composeCreative(index) {
     throw new Error('Generate this recomposed creative before exporting.');
   }
   const concept = item.concept;
+  const ratio = concept.ratio || '1:1';
+  if (['application', 'before-after'].includes(concept.id)) {
+    return composeStaticPoster(item.image, {
+      ratio, variant: concept.id, product: state.analysis?.product, fullBleed: true,
+      copy: { ...concept, offerPrice: formatPrice(concept.price) }
+    });
+  }
+  const treatmentIndex = videoTreatment(concept);
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1080;
+  canvas.width = 1080;
+  canvas.height = POSTER_HEIGHTS[ratio];
   const ctx = canvas.getContext('2d');
   await ensureBrandFonts();
-  const brandGradient = getBrandGradient(index, concept);
+  const brandGradient = getBrandGradient(treatmentIndex, concept);
 
   // Base background gradient
-  const gradient = ctx.createLinearGradient(0, 0, 1080, 1080);
+  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
   gradient.addColorStop(0, brandGradient.from);
   gradient.addColorStop(1, brandGradient.to);
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 1080, 1080);
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Render generated visual
-  try { drawCover(ctx, await loadImage(item.image), 1080, 1080); } catch { }
+  try { drawCover(ctx, await loadImage(item.image), canvas.width, canvas.height); } catch { }
 
   if (concept.id === 'detailed') {
     // Same typography as the Static generator's product poster.
@@ -974,7 +1042,7 @@ async function composeCreative(index) {
     return canvas.toDataURL('image/png');
   }
 
-  const position = placements[index % placements.length];
+  const position = placements[treatmentIndex];
   let anchorX, y, zoneWidth;
   if (position.align === 'right') {
     anchorX = 1015;
@@ -994,8 +1062,8 @@ async function composeCreative(index) {
   ctx.textBaseline = 'top';
 
   // Poster typography: a smaller setup phrase and an oversized hero hook.
-  const treatment = typeTreatments[index % typeTreatments.length];
-  let textColors = readableTextColors(getProductTextColors(index), brandGradient);
+  const treatment = typeTreatments[treatmentIndex];
+  let textColors = readableTextColors(getProductTextColors(treatmentIndex), brandGradient);
   if (concept.id === 'detailed') {
     // Pick headline colours from the generated image itself, so they stay readable whatever the model painted.
     textColors = sampleTone(ctx, 0, 340) > .55
@@ -1058,7 +1126,7 @@ async function composeCreative(index) {
   const callouts = concept.id === 'detailed' ? [] : (concept.callouts || []).filter(Boolean).slice(0, 3);
   if (callouts.length) {
     const colRight = 1015, colWidth = 300;
-    let cy = 470;
+    let cy = Math.round(canvas.height * 470 / 1080);
     ctx.textAlign = 'right';
     callouts.forEach(text => {
       let size = 30;
@@ -1081,7 +1149,7 @@ async function composeCreative(index) {
     const priceWidth = priceDisplay ? ctx.measureText(priceDisplay).width + 50 : 0;
     const total = ctaWidth + priceWidth;
     const pillX = position.cta.includes('right') ? 1010 - total : position.cta.includes('center') ? (1080 - total) / 2 : 65;
-    const pillY = 960;
+    const pillY = canvas.height - 120;
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
@@ -1110,17 +1178,20 @@ async function downloadCreative(index) {
   try {
     const item = state.generated[index];
     const link = document.createElement('a');
-    link.download = `${(state.analysis?.brand || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${item.concept.id || index + 1}.png`;
+    link.download = `${videoPosterSlug(item.concept)}.png`;
     link.href = await composeCreative(index);
     link.click();
-    toast('Exported 1080 × 1080 PNG');
+    toast(`Exported 1080 × ${POSTER_HEIGHTS[item.concept.ratio || '1:1']} PNG`);
   } catch (error) {
     toast(error.message);
   }
 }
 
 function resetProject() {
+  if (state.videoGenerating || state.editBusy || state.generated.some(item => item.busy)) return;
   clearVideo();
+  restorePosterRatios(el.ratios, ['1:1']);
+  updateVideoGenerateButton();
   state.analysis = null;
   resetFaces();
   clearSession();
@@ -1140,10 +1211,17 @@ el.videoInput.addEventListener('change', event => setVideo(event.target.files[0]
 el.dropzone.addEventListener('drop', event => setVideo(event.dataTransfer.files[0]));
 $('#replaceVideo').addEventListener('click', clearVideo);
 el.analyzeButton.addEventListener('click', runAnalysis);
-$('#generateButton').addEventListener('click', runGeneration);
+el.generateButton.addEventListener('click', runGeneration);
+el.ratios.addEventListener('change', () => {
+  updateVideoGenerateButton();
+  scheduleSave();
+});
+updateVideoGenerateButton();
 $('#backToSource').addEventListener('click', () => switchStep(1));
 $('#backToAnalysis').addEventListener('click', () => switchStep(2));
-$('#newProject').addEventListener('click', resetProject);
+$('#newProject').addEventListener('click', () => {
+  if ($('#modeGenTab').getAttribute('aria-selected') !== 'true') resetProject();
+});
 document.querySelectorAll('[data-studio-dialog]').forEach(button => {
   button.addEventListener('click', () => document.getElementById(button.dataset.studioDialog).showModal());
 });

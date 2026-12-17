@@ -94,7 +94,6 @@ body { margin: 0; background: var(--studio-bg); color: #191b1d; font-family: var
 
 .gen-shell { padding: 0; border: 0; background: transparent; }
 .gen-form { padding: clamp(16px, 2.4vw, 25px); border-radius: var(--studio-radius); }
-.gen-form #genRatio { border-color: var(--studio-line); background: var(--studio-field); color: var(--studio-text); }
 .gen-status { color: #4d5057; }
 .gen-status.error { color: #a3223f; }
 .gen-preview { color: var(--studio-muted); }

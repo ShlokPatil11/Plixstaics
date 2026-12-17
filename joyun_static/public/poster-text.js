@@ -27,7 +27,7 @@ function posterHeadlineParts(headline, emphasis = '') {
 
 // Draws brand line, headline, support line, optional Before/After panel and the price + button bar.
 // copy: { headline, emphasis?, support?, before?, after?, originalPrice?, offerPrice?, cta? }
-function drawPosterText(ctx, copy, brand, { variant, product, capture, captionStartsAt, toneContext = ctx, skinComparison = false, comparisonGradient = false, compact = false } = {}) {
+function drawPosterText(ctx, copy, brand, { variant, product, capture, captionStartsAt, toneContext = ctx, comparisonGradient = false, compact = false } = {}) {
   const colors = window.JOYUN_BRAND_SYSTEM.colors;
   const height = ctx.canvas.height;
   const model = variant === 'model';
@@ -42,10 +42,10 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, captionSt
       ? { main: POSTER_INK, accent: '#D072F7' }
       : { main: '#FFFFFF', accent: '#FDF179' };
   function drawHeading(text, y, color, width, size) {
-    if (model || compact) {
+    if (variant && !comparisonGradient) {
       // Keep the contrast edge with the text when adaptive layout moves it over different artwork.
       ctx.save();
-      ctx.strokeStyle = POSTER_INK;
+      ctx.strokeStyle = color === POSTER_INK ? '#FFFFFF' : POSTER_INK;
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(4, Math.round(size * 0.09));
       ctx.strokeText(text, 540, y, width);
@@ -121,17 +121,11 @@ function drawPosterText(ctx, copy, brand, { variant, product, capture, captionSt
     ctx.textAlign = 'center'; ctx.fillStyle = POSTER_INK;
     ctx.font = `700 22px ${POSTER_MONTSERRAT}`;
     posterPill(ctx, 270 - labelWidth / 2, labelY, labelWidth, 44, colors.secondary.mauveMist);
-    ctx.fillStyle = POSTER_INK; ctx.fillText(skinComparison ? 'Before' : 'Before application', 270, labelY + 9);
+    ctx.fillStyle = POSTER_INK; ctx.fillText('Before', 270, labelY + 9);
     capture?.('before');
     posterPill(ctx, 810 - labelWidth / 2, labelY, labelWidth, 44, colors.core.superglow);
-    ctx.fillStyle = POSTER_INK; ctx.fillText(skinComparison ? 'After' : 'After application', 810, labelY + 9);
+    ctx.fillStyle = POSTER_INK; ctx.fillText('After', 810, labelY + 9);
     capture?.('after');
-    const noteY = compact ? height - 170 : Math.round(height * 0.81);
-    const noteWidth = compact ? 278 : 420;
-    posterPill(ctx, 540 - noteWidth / 2, noteY, noteWidth, 38, colors.core.white);
-    ctx.fillStyle = POSTER_INK; ctx.font = `600 20px ${POSTER_MONTSERRAT}`;
-    ctx.fillText(skinComparison ? 'AI-generated illustration' : 'AI illustration of cosmetic finish', 540, noteY + 7);
-    capture?.('disclosure');
   }
 
   // price + button along the bottom

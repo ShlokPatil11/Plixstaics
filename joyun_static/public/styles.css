@@ -440,4 +440,9 @@ h2 { margin: 0; font: 800 clamp(25px,3vw,36px)/1.1 "Manrope"; letter-spacing: -.
 .gen-copy-row strong { color: var(--studio-muted); font-weight: 700; }
 .gen-copy-row span { color: var(--studio-text); }
 
-.gen-form #genRatio { border-color: #D5BDF9; background: #FCF2BD; color: #4E2769; }
+fieldset.poster-ratios { min-inline-size: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--studio-line); border-radius: 11px; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.poster-ratios legend { padding: 0 4px; font: 700 13px var(--studio-font); }
+.poster-ratios label { display: inline-flex; align-items: center; gap: 5px; color: var(--studio-text); font: 700 12px var(--studio-font); cursor: pointer; }
+.poster-ratios label span { color: var(--studio-muted); font-weight: 500; }
+.poster-ratios input { margin: 0; accent-color: #D5BDF9; }
+#videoRatios { margin-top: 16px; }

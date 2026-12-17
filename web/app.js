@@ -37,7 +37,8 @@
       faces: state.faces, faceLock: state.faceLock, pickedFaceId: state.pickedFaceId, awaitingFaceSelection: state.awaitingFaceSelection,
       subjectReferences: state.subjectReferences || null, referenceSelection: state.referenceSelection || null, brief: state.brief,
       errors: state.errors, results: state.results.map(url => (url && blobByUrl.get(url)) || null),
-      fields: { product: $('#product').value, tagline: $('#tagline').value, background: $('#background').value, callouts: $('#callouts').value, researchNote: $('#research-note').textContent, researchedFor: state.researchedFor || null, format: $('#format').value, quality: $('#quality').value, notes: $('#creative-notes').value },
+      productResearch: state.productResearch || null,
+      fields: { product: $('#product').value, tagline: $('#tagline').value, background: $('#background').value, callouts: $('#callouts').value, researchNote: $('#research-note').textContent, format: $('#format').value, quality: $('#quality').value, notes: $('#creative-notes').value },
       videoLabel: { name: $('#video-name').textContent, size: $('#video-size').textContent },
     });
   }
@@ -102,7 +103,7 @@
     state.faces = []; state.faceLock = null; state.pickedFaceId = null; state.awaitingFaceSelection = false; $('#face-picker').hidden = true;
     state.subjectReferences = null;
     state.errors.fill(null); renderCards(); $('#progress').hidden = true;
-    $('#product').value = ''; $('#tagline').value = ''; $('#background').value = ''; $('#callouts').value = ''; state.researchedFor = null; $('#research-note').textContent = 'Used only on the detailed poster. Check these facts before publishing.';
+    $('#product').value = ''; $('#tagline').value = ''; $('#background').value = ''; $('#callouts').value = ''; state.productResearch = null; $('#research-note').textContent = 'Used only on the detailed poster. Check these facts before publishing.';
     state.packshot = null; $('#packshot').value = ''; $('#packshot-info').hidden = true;
     const video = $('#video'); video.controls = false; state.frames = []; state.selected.clear(); drawFrames(); $('#reference-section').hidden = true;
     if (state.videoUrl) URL.revokeObjectURL(state.videoUrl); state.videoUrl = URL.createObjectURL(file);
@@ -216,25 +217,32 @@
     if (lines.length > 4 || lines.some(line => line.length > 40)) throw new Error('Use up to four poster details, 40 characters each.');
     return lines;
   }
-  // Web-search agent: look up the real product facts for the detailed poster. Failure never blocks generation.
-  async function researchProduct() {
-    const product = $('#product').value.trim();
-    if (!product || state.researchedFor === product) return;
-    $('#progress').textContent = 'Looking up verified product details online…';
-    try {
-      const found = await api('/api/research', { product, summary: state.analysis?.summary || '' });
-      state.researchedFor = product;
-      if (found.found && found.callouts.length) {
-        $('#callouts').value = found.callouts.join('\n');
-        $('#research-note').textContent = 'Found online' + (found.summary ? ': ' + found.summary : '.') + ' Sources: ' + found.sources.join(' · ') + '. Check before publishing.';
-      } else {
-        $('#callouts').value = '';
-        $('#research-note').textContent = 'Could not verify this product online. Type the right details above (one per line) or leave blank for a clean poster.';
+  async function researchProduct({ product, callouts }) {
+    const previous = state.productResearch;
+    const sameProduct = previous?.product === product;
+    let result = sameProduct ? previous.result : null;
+    const useLookupCallouts = previous
+      ? callouts.join('\n') === previous.formCallouts
+      : callouts.length === 0;
+    // A successful lookup can be reused. A missing match or provider error can be retried.
+    if (!result?.found) {
+      $('#progress').textContent = 'Checking the official PLIX listing for the detailed poster…';
+      try {
+        const summary = state.analysis?.product === product ? state.analysis.summary : '';
+        result = await api('/api/research', { product, summary: summary || '' });
+        $('#research-note').textContent = result.found
+          ? 'Verified on PLIX. ' + (result.summary ? result.summary + ' ' : '') + 'Sources: ' + result.sources.join(' · ')
+          : 'Could not verify this product on PLIX. The poster design will use the uploaded packaging.';
+      } catch (error) {
+        $('#research-note').textContent = 'PLIX lookup unavailable (' + error.message + '). The poster design will use the uploaded packaging.';
       }
-    } catch (error) {
-      $('#callouts').value = '';
-      $('#research-note').textContent = 'Online lookup unavailable (' + error.message + '). Type the details above or leave blank.';
     }
+    const details = useLookupCallouts ? (result?.found ? result.callouts : []) : callouts;
+    const formCallouts = useLookupCallouts ? details.join('\n') : previous?.formCallouts ?? '';
+    if (useLookupCallouts) $('#callouts').value = formCallouts;
+    state.productResearch = { product, result, formCallouts };
+    scheduleSave();
+    return { callouts: details, productResearch: result?.found ? result : null };
   }
   function makeBrief() {
     if (!state.frames.length || !state.selected.size) throw new Error('Upload a video and select at least one reference frame.');
@@ -345,7 +353,6 @@
         $('#detected-story').textContent = state.analysis.summary; $('#detected-story').hidden = !state.analysis.summary;
         $('#analysis-note').textContent = [state.analysis.reason, state.audioNote].filter(Boolean).join(' '); $('#analysis-summary').hidden = false;
       }
-      await researchProduct();
       state.brief = makeBrief(); ready = true;
     } catch (error) { message(error.message, true); $('#progress').textContent = 'Analysis could not finish. Click Create 2 test posters to retry.'; }
     finally { state.busy = false; lock(); $('#generate').textContent = 'Create 2 test posters'; }
@@ -408,17 +415,24 @@
     $('#download-all').hidden = !count; $('#download-all').disabled = state.busy;
   }
   // Standard poster (0) keeps the original face-lock + model references. Detailed poster (1) is product-only: product crops, no face lock.
-  function briefFor(index) {
-    if (index !== 1) return { ...state.brief, variation: index };
-    const { frames, referenceRoles } = state.brief;
+  async function briefFor(index) {
+    const { callouts, ...brief } = state.brief;
+    if (index !== 1) return { ...brief, variation: index };
+    const detailed = await researchProduct({ product: brief.product, callouts });
+    const { frames, referenceRoles } = brief;
     const keep = referenceRoles.map((role, i) => role === 'product' ? i : -1).filter(i => i >= 0);
     const products = keep.length ? keep : [frames.length - 1];
-    return { ...state.brief, variation: index, frames: products.map(i => frames[i]), referenceRoles: products.map(() => 'product'), faceLock: null };
+    const automaticHeadline = !state.analysis?.requestedTagline && brief.taglines.join('\n') === state.analysis?.taglines.join('\n');
+    const productHeadline = [detailed.productResearch?.productName, brief.product].find(name => name && name.length <= 90);
+    const background = brief.background === state.analysis?.background ? '' : brief.background;
+    return { ...brief, ...detailed, background, taglines: automaticHeadline && productHeadline ? [productHeadline] : brief.taglines, variation: index, frames: products.map(i => frames[i]), referenceRoles: products.map(() => 'product'), faceLock: null };
   }
   async function generateOne(index) {
     state.active.add(index); state.errors[index] = null; renderCards();
     try {
-      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(briefFor(index)), signal: AbortSignal.timeout(270000) });
+      const brief = await briefFor(index);
+      if (index === 1) state.brief.callouts = brief.callouts;
+      const response = await fetch('/api/generate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(brief), signal: AbortSignal.timeout(270000) });
       let data; try { data = await response.json(); } catch { throw new Error('The server returned an invalid response. Please retry.'); }
       if (!response.ok) throw new Error(data.error || 'Generation failed.');
       state.results[index] = await compose(data.image, state.brief, index);
@@ -484,7 +498,7 @@
       referenceVersion = saved.referenceVersion || 0;
       const fields = saved.fields || {};
       $('#product').value = fields.product || ''; $('#tagline').value = fields.tagline || ''; $('#background').value = fields.background || '';
-      $('#callouts').value = fields.callouts || ''; if (fields.researchNote) $('#research-note').textContent = fields.researchNote; state.researchedFor = fields.researchedFor || null;
+      $('#callouts').value = fields.callouts || ''; if (fields.researchNote) $('#research-note').textContent = fields.researchNote; state.productResearch = saved.productResearch || null;
       if (fields.format) $('#format').value = fields.format; if (fields.quality) $('#quality').value = fields.quality; $('#creative-notes').value = fields.notes || '';
       if (state.packshot) { $('#packshot-preview').src = state.packshot; $('#packshot-info').hidden = false; $('#packshot-name').textContent = 'Saved packshot'; }
       $('#video-name').textContent = saved.videoLabel?.name || 'Previous video'; $('#video-size').textContent = 'Video file not stored · frames and posters restored';

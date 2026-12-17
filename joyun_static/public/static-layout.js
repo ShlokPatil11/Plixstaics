@@ -1,3 +1,21 @@
+const POSTER_HEIGHTS = { '1:1': 1080, '9:16': 1920, '4:3': 810 };
+
+function selectedPosterRatios(group) {
+  return [...group.querySelectorAll('input:checked')].map(input => input.value);
+}
+
+function restorePosterRatios(group, ratios) {
+  for (const input of group.querySelectorAll('input')) input.checked = ratios.includes(input.value);
+}
+
+function makePosterJobs(ratios, variants = STATIC_POSTER_VARIANTS) {
+  return ratios.flatMap(ratio => variants.map(variant => ({ variant, ratio })));
+}
+
+function setPosterPreviewRatio(preview, ratio) {
+  preview.style.aspectRatio = '1080 / ' + POSTER_HEIGHTS[ratio];
+}
+
 const DEFAULT_STATIC_CTA = 'Shop Now';
 const STATIC_POSTER_VARIANTS = [
   { id: 'model', name: 'AI model · wide angle' },
@@ -10,13 +28,13 @@ async function composeStaticPoster(raw, { ratio, variant, copy, product, protect
   const posterCopy = { ...copy, cta: copy.cta || DEFAULT_STATIC_CTA };
   const canvas = document.createElement('canvas');
   canvas.width = 1080;
-  canvas.height = ratio === '9:16' ? 1920 : 1080;
+  canvas.height = POSTER_HEIGHTS[ratio] ?? POSTER_HEIGHTS['1:1'];
   const ctx = canvas.getContext('2d');
   await ensureBrandFonts();
   const image = await loadImage(raw);
-  if (fullBleed || (protectedAreas === undefined && !skinComparison && !layoutCopy)) {
+  if (fullBleed || (!protectedAreas?.length && !skinComparison && !layoutCopy)) {
     drawCover(ctx, image, canvas.width, canvas.height);
-    drawPosterText(ctx, posterCopy, '', { variant, product, skinComparison, compact: fullBleed });
+    drawPosterText(ctx, posterCopy, '', { variant, product, compact: fullBleed });
   } else {
     const original = layoutCopy ? { ...layoutCopy, cta: layoutCopy.cta || DEFAULT_STATIC_CTA } : posterCopy;
     drawAdaptivePoster(ctx, image, original, variant, product, protectedAreas, skinComparison, layoutCopy ? posterCopy : null);
@@ -37,7 +55,7 @@ function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, 
   if (skinComparison) drawComparisonArtwork(ctx, image);
   else drawCover(ctx, image, width, height);
   const collectCopy = (comparisonGradient, source = copy, headlineOnly = false) => drawPosterText(layerContext, source, '', {
-    variant, product, toneContext: ctx, skinComparison, comparisonGradient,
+    variant, product, toneContext: ctx, comparisonGradient,
     captionStartsAt(y) { captionY = y; },
     capture(name) {
       if (headlineOnly && name !== 'headline') {
@@ -103,13 +121,9 @@ function drawAdaptivePoster(ctx, image, copy, variant, product, protectedAreas, 
     return;
   }
 
-  const comparison = variant === 'before-after';
-  if (comparison) {
-    layers.length = 0;
-    collectCopy(true);
-  }
-  if (captionCopy) collectCopy(comparison, captionCopy, true);
-  drawPosterInAvailableSpace(ctx, image, layers, comparison, paintLayer);
+  // Keep the artwork full-bleed even if subject detection or placement fails.
+  if (captionCopy) collectCopy(false, captionCopy, true);
+  for (const layer of layers) paintLayer(layer, layer.x, layer.y);
 }
 
 function placePosterCopy(layers, obstacles, width, height) {
@@ -147,48 +161,6 @@ function placePosterCopy(layers, obstacles, width, height) {
   return placements;
 }
 
-function drawPosterInAvailableSpace(ctx, image, layers, comparisonGradient, paintLayer) {
-  const { width, height } = ctx.canvas;
-  if (comparisonGradient) {
-    paintComparisonGradient(ctx);
-  } else {
-    const { secondary } = window.JOYUN_BRAND_SYSTEM.colors;
-    const gradient = ctx.createLinearGradient(0, 0, width, height);
-    // Match the original headline's light/dark treatment when copy moves off the artwork.
-    const dark = sampleTone(ctx, 0, 330) <= 0.55;
-    gradient.addColorStop(0, dark ? POSTER_INK : secondary.goldenCream);
-    gradient.addColorStop(1, dark ? '#241133' : secondary.mauveMist);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  const headline = layers.find(layer => layer.name === 'headline');
-  const comparison = layers.filter(layer => layer.name === 'before' || layer.name === 'after');
-  const footer = layers.filter(layer => layer.name === 'disclosure' || layer.name === 'offer');
-  let top = 16;
-  if (headline) {
-    paintLayer(headline, (width - headline.width) / 2, top);
-    top += headline.height + 12;
-  }
-  if (comparison.length) {
-    for (const layer of comparison) {
-      const center = layer.name === 'before' ? width / 4 : width * 3 / 4;
-      paintLayer(layer, center - layer.width / 2, top);
-    }
-    top += Math.max(...comparison.map(layer => layer.height)) + 12;
-  }
-  const footerHeight = footer.reduce((sum, layer) => sum + layer.height + 12, 0);
-  let footerY = height - footerHeight - 8;
-  const artworkHeight = footerY - top - 12;
-  const scale = Math.min(width / image.width, artworkHeight / image.height);
-  const w = image.width * scale, h = image.height * scale;
-  ctx.drawImage(image, (width - w) / 2, top + (artworkHeight - h) / 2, w, h);
-  for (const layer of footer) {
-    paintLayer(layer, layer.name === 'offer' ? layer.x : (width - layer.width) / 2, footerY);
-    footerY += layer.height + 12;
-  }
-}
-
 function paintComparisonGradient(ctx) {
   const { width, height } = ctx.canvas;
   const { secondary } = window.JOYUN_BRAND_SYSTEM.colors;
@@ -223,8 +195,7 @@ function placeComparisonCopy(ctx, layers, paintLayer) {
     headline: { x: center, y: 12, height: header - 69, width: width - 56 },
     before: { x: width / 4, y: header - 50, height: 40, width: center - 44 },
     after: { x: width * 3 / 4, y: header - 50, height: 40, width: center - 44 },
-    disclosure: { x: center, y: footerY + 9, height: 36, width: width - 64 },
-    offer: { x: center, y: footerY + 50, height: footer - 61, width: width - 64 }
+    offer: { x: center, y: footerY + 8, height: footer - 16, width: width - 64 }
   };
   for (const layer of layers) {
     const box = positions[layer.name];

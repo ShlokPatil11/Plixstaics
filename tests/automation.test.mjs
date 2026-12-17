@@ -49,7 +49,7 @@ async function browserHarness({ analysisFails = false, audioFails = false, creat
       const referenceUses = body.creativeReferences.map((ref, index) => ({ index, role: ref.name === 'logo.png' ? 'logo' : 'theme', guidance: '' }));
       return Response.json({ ...analysis, referenceUses, ...(tagline ? { requestedTagline: tagline, taglines: Array(5).fill(tagline) } : {}) });
     }
-    if (path === '/api/research') return researchOverride ? researchOverride() : Response.json({ found: true, summary: 'A sulphate-free hair care line.', callouts: ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall'], sources: ['https://plix.example/products/serum'] });
+    if (path === '/api/research') return researchOverride ? researchOverride(JSON.parse(options.body)) : Response.json({ found: true, productName: 'Apple Cider Vinegar Effervescent', summary: 'Apple cider vinegar in an effervescent tablet.', artDirection: 'Use a crisp red palette and a sparkling drink beside the tube.', callouts: ['Apple Cider Vinegar', 'Effervescent Tablets'], sources: ['https://www.plixlife.com/product/apple-cider-vinegar'] });
     return Response.json({ image: 'AAAA' });
   };
   class FakeImage { constructor() { this.naturalWidth = 720; this.naturalHeight = 1280; } async decode() {} }
@@ -101,31 +101,53 @@ test('a finished session is stored and restored after a reload (studio switch) w
   assert.equal(second.calls.filter(c => ['/api/analyze', '/api/generate', '/api/transcribe'].includes(c.path)).length, 0, 'restoring must not spend credits');
   await second.elements.get('#video-file').onchange({ target: { files: [{ type: 'video/mp4', size: 1024, name: 'new.mp4', arrayBuffer: async () => new ArrayBuffer(10) }] } });
 });
-test('web research fills the poster details, which reach only the detailed poster', async () => {
+test('official PLIX research supplies facts and art direction only to the detailed poster', async () => {
   const { elements, calls } = await browserHarness();
   const lookup = JSON.parse(calls.find(c => c.path === '/api/research').options.body); assert.equal(lookup.product, 'PLIX Apple');
-  assert.equal(elements.get('#callouts').value, 'Sulphate-free\nParaben-free\npH-balanced\nReduces hair fall');
-  assert.match(elements.get('#research-note').textContent, /Sources: https:\/\/plix\.example/);
-  const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
-  generations.forEach(c => assert.deepEqual(c.callouts, ['Sulphate-free', 'Paraben-free', 'pH-balanced', 'Reduces hair fall']));
+  assert.equal(elements.get('#callouts').value, 'Apple Cider Vinegar\nEffervescent Tablets');
+  assert.match(elements.get('#research-note').textContent, /Sources: https:\/\/www\.plixlife\.com/);
+  const [standard, detailed] = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
+  assert.equal(standard.callouts, undefined); assert.equal(standard.productResearch, undefined);
+  assert.deepEqual(detailed.callouts, ['Apple Cider Vinegar', 'Effervescent Tablets']);
+  assert.match(detailed.productResearch.artDirection, /crisp red palette/);
+  assert.ok(calls.findIndex(c => c.path === '/api/analyze') < calls.findIndex(c => c.path === '/api/research'));
 });
 test('an unverifiable or failed lookup leaves the details blank and never blocks the posters', async () => {
   for (const researchOverride of [() => Response.json({ found: false, callouts: [], sources: [] }), () => Response.json({ error: 'Lookup failed.' }, { status: 502 })]) {
     const { elements, calls } = await browserHarness({ researchOverride });
     assert.equal(elements.get('#callouts').value, ''); assert.match(elements.get('#research-note').textContent, /Could not verify|unavailable/);
     const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
-    assert.equal(generations.length, 2); generations.forEach(c => assert.deepEqual(c.callouts, []));
+    assert.equal(generations.length, 2);
+    const detailed = generations.find(c => c.variation === 1);
+    assert.deepEqual(detailed.callouts, []); assert.equal(detailed.productResearch, null);
   }
 });
-test('one video upload automatically transcribes, analyzes, selects references and produces five posters', async () => {
+test('changing the product refreshes the detailed visual brief and discards the previous automatic details', async () => {
+  const resultFor = ({ product }) => product === 'PLIX Apple'
+    ? Response.json({ found: true, productName: 'Apple Cider Vinegar Effervescent', artDirection: 'Sparkling glass', callouts: ['Effervescent Tablets'], sources: [] })
+    : Response.json({ found: true, productName: 'Rosemary Hair Growth Advanced Serum', artDirection: 'Botanical shadows', callouts: ['Rosemary Oil'], sources: [] });
+  const { elements, calls } = await browserHarness({ researchOverride: resultFor });
+  elements.get('#product').value = 'PLIX Rosemary Serum';
+  await elements.get('#brief').onsubmit({ preventDefault() {} });
+  await elements.get('#confirm-replace').onclick();
+  const lookups = calls.filter(c => c.path === '/api/research').map(c => JSON.parse(c.options.body));
+  assert.deepEqual(lookups.map(c => c.product), ['PLIX Apple', 'PLIX Rosemary Serum']);
+  assert.equal(lookups[1].summary, '');
+  const detailed = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body)).at(-1);
+  assert.deepEqual(detailed.callouts, ['Rosemary Oil']);
+  assert.deepEqual(detailed.taglines, ['Rosemary Hair Growth Advanced Serum']);
+  assert.equal(detailed.productResearch.artDirection, 'Botanical shadows');
+});
+test('one video upload automatically transcribes, analyzes, selects references and produces two posters', async () => {
   const { elements, calls, drawnText, analysis } = await browserHarness();
   assert.equal(calls.filter(c => c.path === '/api/transcribe').length, 1);
   const analysisCall = calls.find(c => c.path === '/api/analyze'); const input = JSON.parse(analysisCall.options.body);
   assert.equal(input.frames.length, 10); assert.equal(input.transcript, 'This is the video narration.');
   const generations = calls.filter(c => c.path === '/api/generate').map(c => JSON.parse(c.options.body));
   assert.equal(generations.length, 2); assert.deepEqual(generations.map(c => c.variation).sort(), [0, 1]);
-  generations.forEach(c => { assert.equal(c.product, analysis.product); assert.deepEqual(c.taglines, analysis.taglines); });
+  generations.forEach(c => assert.equal(c.product, analysis.product));
   const standard = generations.find(c => c.variation === 0); const detailed = generations.find(c => c.variation === 1);
+  assert.deepEqual(standard.taglines, analysis.taglines); assert.deepEqual(detailed.taglines, ['Apple Cider Vinegar Effervescent']);
   assert.equal(standard.frames.length, 2); assert.deepEqual(standard.referenceRoles, ['person', 'product']);
   assert.equal(detailed.frames.length, 1); assert.deepEqual(detailed.referenceRoles, ['product']); assert.equal(detailed.faceLock, null);
   assert.equal(drawnText.length, 0, 'Complete generated posters must be exported without drawing text overlays');

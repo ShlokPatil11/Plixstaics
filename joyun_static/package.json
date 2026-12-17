@@ -5,6 +5,7 @@
   "description": "Turn product videos into a set of static ad creatives with OpenAI.",
   "scripts": {
     "start": "node server.js",
+    "catalog:sync": "node catalog-texture.js",
     "dev": "node --watch server.js",
     "check": "node --check server.js && node --check catalog-texture.js && node --check public/app.js && node --check public/generator.js && node --check public/auto-generator.js && node --check public/poster-text.js && node --check public/static-layout.js"
   },

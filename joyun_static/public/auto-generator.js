@@ -1,8 +1,8 @@
 (() => {
   const ui = {
     tab: $('#modeAutoTab'), panel: $('#autoMode'), form: $('#autoForm'), product: $('#autoProduct'),
-    original: $('#autoOriginal'), offer: $('#autoOffer'), generate: $('#autoGenerate'), reload: $('#autoReload'),
-    status: $('#autoStatus'), results: $('#autoResults'), source: $('#autoSource'),
+    original: $('#autoOriginal'), offer: $('#autoOffer'), ratios: $('#autoRatios'), generate: $('#autoGenerate'), reload: $('#autoReload'),
+    status: $('#autoStatus'), profile: $('#autoProductProfile'), results: $('#autoResults'), source: $('#autoSource'),
     analyze: $('#joyobotAnalyze'), feedback: $('#joyobotStatus'), plan: $('#joyobotPlan'),
     findings: $('#joyobotFindings'), catalog: $('#joyobotCatalog'), options: $('#joyobotOptions'),
     generateDirected: $('#joyobotGenerate')
@@ -13,13 +13,9 @@
   let planning = false;
   let plan;
   let batch;
-  let jobs = makeJobs();
+  let jobs = makePosterJobs(selectedPosterRatios(ui.ratios));
   const recentHeadlines = new Map();
   const lenses = { 'korean-film': 'Korean film', bollywood: 'Bollywood', hollywood: 'Hollywood', 'product-led': 'Product-led' };
-
-  function makeJobs(queued = false) {
-    return STATIC_POSTER_VARIANTS.map(variant => ({ variant, queued }));
-  }
 
   function status(message, error = false) {
     ui.status.textContent = message;
@@ -31,7 +27,9 @@
   }
 
   function canReuseArtwork() {
-    return batch?.handle === ui.product.value && jobs.some(job => job.artwork);
+    const ratios = selectedPosterRatios(ui.ratios);
+    return batch?.handle === ui.product.value && batch.ratios.join() === ratios.join()
+      && jobs.some(job => job.artwork);
   }
 
   function updateControls() {
@@ -40,10 +38,13 @@
     ui.product.disabled = busy || !products;
     ui.original.disabled = busy;
     ui.offer.disabled = busy;
-    ui.generate.disabled = busy || !hasProduct;
+    const count = makePosterJobs(selectedPosterRatios(ui.ratios)).length;
+    ui.ratios.disabled = busy;
+    ui.generate.disabled = busy || !hasProduct || !count;
+    ui.generate.textContent = count ? `Generate ${count} posters` : 'Generate posters';
     ui.analyze.disabled = busy || !hasProduct;
-    ui.generateDirected.disabled = busy || !selectedDirection();
-    ui.generateDirected.textContent = canReuseArtwork() ? 'Apply caption to existing posters' : 'Generate 4 posters with this caption';
+    ui.generateDirected.disabled = busy || !selectedDirection() || !count;
+    ui.generateDirected.textContent = canReuseArtwork() ? 'Apply caption to existing posters' : `${ui.generate.textContent} with this caption`;
     for (const option of ui.options.querySelectorAll('input')) option.disabled = busy;
   }
 
@@ -132,11 +133,12 @@
   function renderResults() {
     ui.results.replaceChildren();
     for (const job of jobs) {
-      const title = job.variant.name;
+      const title = `${job.variant.name} · ${job.ratio}`;
       const card = document.createElement('article');
       card.className = 'gen-card';
       const preview = document.createElement('div');
       preview.className = 'gen-preview';
+      setPosterPreviewRatio(preview, job.ratio);
       preview.classList.toggle('loading', Boolean(job.loading));
       if (job.image) {
         const image = document.createElement('img');
@@ -155,7 +157,7 @@
       if (job.image) {
         const download = document.createElement('a');
         download.href = job.image;
-        download.download = `joyun-${batch.handle}-${job.variant.id}.png`;
+        download.download = `joyun-${batch.handle}-${job.variant.id}-${job.ratio.replace(':', 'x')}.png`;
         download.textContent = 'Download PNG';
         footer.append(download);
       }
@@ -183,10 +185,10 @@
     job.queued = false;
     job.loading = true;
     job.error = '';
-    status(`Generating ${job.variant.name.toLowerCase()}…`);
+    status(`Generating ${job.variant.name.toLowerCase()} · ${job.ratio}…`);
     renderResults();
     try {
-      const artwork = await postJson('/api/auto-generate', { briefId: batch.briefId, variant: job.variant.id });
+      const artwork = await postJson('/api/auto-generate', { briefId: batch.briefId, variant: job.variant.id, ratio: job.ratio });
       const image = await composeArtwork(job, artwork, batch.copy);
       replaceImage(job, image);
       Object.assign(job, { artwork, layoutCopy: batch.copy });
@@ -201,8 +203,7 @@
   function composeArtwork(job, artwork, copy, layoutCopy) {
     return composeStaticPoster(artwork.image, {
       ...artwork, product: batch.product, protectedAreas: artwork.protectedAreas ?? null,
-      variant: job.variant.id, copy, layoutCopy,
-      fullBleed: ['application', 'before-after'].includes(job.variant.id)
+      variant: job.variant.id, ratio: job.ratio, copy, layoutCopy
     });
   }
 
@@ -210,7 +211,7 @@
     if (job.image === image) return;
     if (job.motion) job.motion.dataset.cancelled = 'true';
     job.image = image;
-    job.motion = window.PosterMotion?.(image, `joyun-${batch.handle}-${job.variant.id}`, {
+    job.motion = window.PosterMotion?.(image, `joyun-${batch.handle}-${job.variant.id}-${job.ratio.replace(':', 'x')}`, {
       prepareAutomatically: false, format: 'gif'
     });
   }
@@ -252,6 +253,38 @@
     }
   }
 
+  async function showProductProfile(handle) {
+    ui.profile.replaceChildren();
+    ui.profile.classList.toggle('hidden', !handle);
+    if (!handle) return;
+    addText(ui.profile, 'p', 'Reading the official Joyun product page…');
+    try {
+      const product = await postJson('/api/catalog-profile', { handle });
+      if (ui.product.value !== handle) return;
+      ui.profile.replaceChildren();
+      addText(ui.profile, 'strong', product.title);
+      if (product.texture) addText(ui.profile, 'p', 'Texture: ' + product.texture);
+      if (product.use) addText(ui.profile, 'p', 'Application: ' + product.use);
+      if (product.comparison) addText(ui.profile, 'p', 'Before & after: ' + product.comparison);
+      const link = document.createElement('a');
+      link.href = product.productUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = product.hasComparison ? 'Joyun product page and comparison photos ↗' : 'Joyun product page ↗';
+      ui.profile.append(link);
+    } catch (error) {
+      if (ui.product.value !== handle) return;
+      ui.profile.replaceChildren();
+      addText(ui.profile, 'p', error.message);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'secondary-button studio-button';
+      retry.textContent = 'Retry product analysis';
+      retry.addEventListener('click', () => showProductProfile(handle));
+      ui.profile.append(retry);
+    }
+  }
+
   ui.product.addEventListener('change', () => {
     const product = products?.get(ui.product.value);
     ui.original.value = product?.originalPrice ?? '';
@@ -261,11 +294,13 @@
     feedback('');
     updateControls();
     status(product ? 'Review the prices, then generate.' : 'Choose a product to begin.');
+    showProductProfile(ui.product.value);
   });
 
   ui.form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (generating || planning || !products?.has(ui.product.value)) return;
+    const ratios = selectedPosterRatios(ui.ratios);
+    if (generating || planning || !products?.has(ui.product.value) || !ratios.length) return;
     const chosen = event.submitter === ui.generateDirected ? plan?.directions.find(option => option.id === selectedDirection()) : null;
     if (event.submitter === ui.generateDirected && !chosen) return;
     if (chosen && canReuseArtwork()) {
@@ -286,13 +321,13 @@
     await run(async () => {
       status(chosen ? 'Preparing the posters with your selected caption…' : 'Reading the catalog and writing a new caption…');
       const brief = await postJson('/api/auto-brief', inputs);
-      batch = { ...brief, handle };
+      batch = { ...brief, handle, ratios };
       recentHeadlines.set(handle, [...used, brief.copy.headline].slice(-5));
       ui.source.href = brief.productUrl;
       ui.source.textContent = brief.textureSource ? 'Joyun product & texture ↗' : 'Joyun product ↗';
       ui.source.classList.remove('hidden');
       for (const job of jobs) if (job.motion) job.motion.dataset.cancelled = 'true';
-      jobs = makeJobs(true);
+      jobs = makePosterJobs(ratios).map(job => ({ ...job, queued: true }));
       for (const job of jobs) await generatePoster(job);
     });
   });
@@ -301,6 +336,13 @@
   ui.reload.addEventListener('click', loadProducts);
   ui.analyze.addEventListener('click', analyzeScenario);
   ui.options.addEventListener('change', updateControls);
+  ui.ratios.addEventListener('change', () => {
+    if (!batch) {
+      jobs = makePosterJobs(selectedPosterRatios(ui.ratios));
+      renderResults();
+    }
+    updateControls();
+  });
   renderResults();
   if (!ui.panel.classList.contains('hidden')) loadProducts();
 })();
